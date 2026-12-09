@@ -16,6 +16,7 @@ type Config struct {
 	PermissionMode string   `json:"permission_mode"` // passed to --permission-mode
 	TimeoutMin     int      `json:"timeout_min"`     // per task; 0 means the default (180)
 	MaxPerHour     int      `json:"max_per_hour"`    // loop guard; 0 means the default (60), -1 means no limit
+	Approvals      string   `json:"approvals"`       // "risky" (default): risky actions wait for the owner's OK from their own phone; "off"
 }
 
 func (c *Config) defaults() {
@@ -37,6 +38,9 @@ func (c *Config) defaults() {
 	if c.MaxPerHour == 0 {
 		c.MaxPerHour = 60
 	}
+	if c.Approvals == "" {
+		c.Approvals = approvalsRisky
+	}
 }
 
 func homeDir() string {
@@ -55,6 +59,7 @@ func appDir() string          { return filepath.Join(homeDir(), ".baton") }
 func installedBinary() string { return filepath.Join(appDir(), "baton") }
 func configPath() string      { return filepath.Join(appDir(), "config.json") }
 func statePath() string       { return filepath.Join(appDir(), "sessions.json") }
+func cursorPath() string      { return filepath.Join(appDir(), "cursor.json") }
 func accessPath() string      { return filepath.Join(appDir(), "access.json") }
 func logPath() string         { return filepath.Join(appDir(), "baton.log") }
 func chatDBPath() string      { return filepath.Join(homeDir(), "Library", "Messages", "chat.db") }

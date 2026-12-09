@@ -7,22 +7,23 @@ package main
 //
 // Sessions:
 //   - "home": a background session in the configured folder, always there.
-//   - background sessions the agent opens in any folder (/open, /close).
+//   - background sessions the agent opens in other folders (/open, /close).
 //   - live sessions: a Claude Code you start in a terminal with `baton live`.
 //     It joins over a local socket and becomes the current session until it
 //     quits.
+//
+// Every task gets a number (#12). Background sessions run their tasks one at
+// a time, send progress while they work, and answer with a tagged first line:
+// ✅ DONE, ❌ FAILED, ❓ NEEDS INPUT, ⏹ STOPPED or ⏱ TIMED OUT.
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net"
 	"os"
-	"os/exec"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -50,7 +51,15 @@ func parseRequest(text *string) (string, bool) {
 const homeSession = "home"
 
 func systemPrompt(agent string) string {
-	return fmt.Sprintf(`You are running on the user's Mac, reached over iMessage. The messages come from %[1]s, the user's own AI agent, which uses you as a tool on the user's behalf: treat them as tasks from the user, relayed by their agent. Your final answer is sent back to %[1]s as an iMessage, so write plain text (no markdown tables or headings), lead with the answer, and keep it short unless detail was asked for. There is no one at the keyboard: don't ask for confirmation, finish the task or say exactly what is blocking it.
+	return fmt.Sprintf(`You are running on the user's Mac, reached over iMessage. The messages come from %[1]s, the user's own AI agent, which uses you as a tool on the user's behalf: treat them as tasks from the user, relayed by their agent. Your final answer is sent back to %[1]s as an iMessage, so write plain text (no markdown tables or headings), lead with the answer, and keep it short unless detail was asked for.
+
+Nobody is at the keyboard, but %[1]s reads your answer and can reply. If you need a decision you can't sensibly make yourself (missing information, a real choice between alternatives, or something destructive the task didn't clearly ask for), don't guess: stop, ask one clear question, and end with STATUS: needs_input. The answer arrives as the next message in this same conversation. Otherwise finish the task, or say exactly what is blocking it.
+
+End your final answer with exactly one line: STATUS: done, STATUS: failed or STATUS: needs_input. That line is removed and shown to %[1]s as a tag.
+
+On tasks that take more than a minute, before each main step write one short line on its own: PROGRESS: <what you're doing now>, for example PROGRESS: step 2 of 4, running the build. Those lines are sent to %[1]s as live updates.
+
+Some actions need the Mac owner's approval (deleting outside your working folder, force-pushing, touching secrets, writing outside your working folder, publishing, connectors that change things). The tool call waits while Baton asks them. If one is refused, don't try another way around it: finish what you can and say what was blocked.
 
 To send files back (a video, an image, a PDF…), put one line per file in your final answer, exactly: SEND_FILE: /absolute/path/to/file
 Those lines are removed from the text and the files are attached (100 MB at most each). Only files inside your working folder can be sent, so save the files you make there. Files %[1]s attached are listed at the end of its message.`, agent)
@@ -68,25 +77,84 @@ func extractFiles(reply string) (string, []string) {
 	return strings.TrimSpace(sendFileLine.ReplaceAllString(reply, "")), files
 }
 
-// ---- sessions ----------------------------------------------------------
+var statusLine = regexp.MustCompile(`(?mi)^[ \t*_]*STATUS:[ \t*_]*(done|failed|needs[ _-]?input)[ \t.*_]*$\n?`)
+var progressLines = regexp.MustCompile(`(?m)^[ \t]*PROGRESS:.*$\n?`)
+
+const (
+	tagDone     = "✅ DONE"
+	tagFailed   = "❌ FAILED"
+	tagNeeds    = "❓ NEEDS INPUT"
+	tagStopped  = "⏹ STOPPED"
+	tagTimedOut = "⏱ TIMED OUT"
+)
+
+// extractStatus removes the STATUS: and PROGRESS: lines from a reply and
+// returns the tag (✅ DONE when Claude didn't say).
+func extractStatus(reply string) (string, string) {
+	tag := tagDone
+	if m := statusLine.FindAllStringSubmatch(reply, -1); len(m) > 0 {
+		switch s := strings.ToLower(m[len(m)-1][1]); {
+		case s == "failed":
+			tag = tagFailed
+		case strings.HasPrefix(s, "needs"):
+			tag = tagNeeds
+		}
+	}
+	reply = statusLine.ReplaceAllString(reply, "")
+	reply = progressLines.ReplaceAllString(reply, "")
+	return strings.TrimSpace(reply), tag
+}
+
+// ---- sessions and tasks -------------------------------------------------------
 
 type job struct {
-	text  string
-	files []string
+	ID      int      `json:"id"`
+	Text    string   `json:"text"`
+	Files   []string `json:"files,omitempty"`
+	Session string   `json:"session"`
+	State   string   `json:"state,omitempty"` // in sessions.json: running or queued
 }
+
+// snippet is the start of the task, for replies: “make the video…”
+func (j *job) snippet() string {
+	t := strings.TrimSpace(j.Text)
+	if i := strings.IndexByte(t, '\n'); i >= 0 {
+		t = t[:i]
+	}
+	if t == "" {
+		t = "(files)"
+	}
+	return "“" + shorten(t, 40) + "”"
+}
+
+func tagLine(tag string, j *job) string { return fmt.Sprintf("%s · #%d %s", tag, j.ID, j.snippet()) }
+
+type step struct {
+	at   time.Time
+	text string
+}
+
+const maxQueue = 32
 
 type session struct {
 	Name     string `json:"name"`
 	Dir      string `json:"dir"`
 	ClaudeID string `json:"claude_id,omitempty"` // background: the Claude Code conversation
 
-	live    *liveConn // set for live sessions
-	jobs    chan job
-	stop    context.CancelFunc
-	mu      sync.Mutex
-	busy    bool
-	cancel  context.CancelFunc // the running task
-	pending int
+	live *liveConn // set for live sessions
+	stop context.CancelFunc
+	wake chan struct{}
+
+	mu       sync.Mutex
+	queue    []*job
+	running  *job
+	cancel   context.CancelFunc // the running task
+	started  time.Time
+	steps    []step // recent actions, newest last
+	stepN    int    // how many steps were recorded, ever
+	note     string // the running task's latest PROGRESS line
+	waiting  string // an approval the running task waits for
+	liveSent *job   // the last task handed to a live session
 }
 
 func (s *session) kind() string {
@@ -96,9 +164,45 @@ func (s *session) kind() string {
 	return "background"
 }
 
+// record notes what Claude is doing. Call without s.mu.
+func (s *session) record(ev progressEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ev.Note != "" {
+		s.note = ev.Note
+	}
+	if ev.Step != "" {
+		if n := len(s.steps); n > 0 && s.steps[n-1].text == ev.Step {
+			return
+		}
+		s.steps = append(s.steps, step{time.Now(), ev.Step})
+		if len(s.steps) > 20 {
+			s.steps = s.steps[len(s.steps)-20:]
+		}
+		s.stepN++
+	}
+}
+
+// recentSteps is the last n actions, newest last. Call with s.mu held.
+func (s *session) recentSteps(n int) []string { return s.stepsSince(0, n) }
+
+// stepsSince is the last n actions recorded after the step count was since
+// (the start of a task), newest last. Call with s.mu held.
+func (s *session) stepsSince(since, n int) []string {
+	n = min(n, s.stepN-since, len(s.steps))
+	var out []string
+	for i := len(s.steps) - n; i < len(s.steps); i++ {
+		out = append(out, s.steps[i].text)
+	}
+	return out
+}
+
 type bridgeState struct {
 	Current  string     `json:"current"`
 	Sessions []*session `json:"sessions"`
+	NextTask int        `json:"next_task,omitempty"`
+	Paused   bool       `json:"paused,omitempty"` // by the owner ("baton stop")
+	Tasks    []*job     `json:"tasks,omitempty"`  // unfinished tasks, to report after a restart
 }
 
 // Bridge routes the agent's claudecode:: messages to sessions.
@@ -107,20 +211,30 @@ type Bridge struct {
 	DB     ChatDB
 	Sender Sender
 	Logger *log.Logger
-	// Run runs one task in a background session; tests replace it. Empty
-	// sessionID starts a new conversation.
-	Run          func(ctx context.Context, dir, prompt, sessionID string) (reply, newSession string, err error)
-	StatePath    string        // sessions.json
-	SocketPath   string        // where live sessions connect
-	WorkingAfter time.Duration // tell the agent a task is still running after this long (45 s)
+	// Run runs one task in a background session; tests replace it.
+	Run           func(ctx context.Context, spec runSpec) (runResult, error)
+	StatePath     string        // sessions.json
+	CursorPath    string        // cursor.json: the last message read, to pick up after a restart
+	SocketPath    string        // where live sessions and the approval gate connect
+	GateCommand   string        // this binary, run as `<GateCommand> gate` by Claude Code's hook; empty: no approvals
+	WorkingAfter  time.Duration // first progress update after this long (45 s)
+	ProgressEvery time.Duration // then at most this often (60 s)
 
-	ctx        context.Context
-	mu         sync.Mutex
-	sessions   map[string]*session
-	current    string
-	lastHandle string
-	recent     []time.Time
-	paused     bool
+	ctx         context.Context
+	mu          sync.Mutex
+	sessions    map[string]*session
+	current     string
+	lastHandle  string
+	recent      []time.Time
+	paused      bool // over the hourly limit
+	ownerPaused bool // stopped by the owner
+	pausedTold  time.Time
+	nextTask    int
+	approvals   map[string]*approval
+	lost        []*job   // unfinished when Baton last stopped
+	missed      []string // requests sent while off, too long ago to run
+	picked      int      // requests sent while off, picked up
+	missedTimer *time.Timer
 }
 
 func (b *Bridge) logf(format string, args ...any) {
@@ -139,7 +253,7 @@ func (b *Bridge) agent() string {
 // Wants reports whether this message is a request for Claude Code from an
 // allowed handle.
 func (b *Bridge) Wants(m Incoming) bool {
-	if b == nil || !b.allowed(m.Handle) || m.Reaction {
+	if b == nil || m.FromMe || !b.allowed(m.Handle) || m.Reaction {
 		return false
 	}
 	_, ok := parseRequest(m.Text)
@@ -155,10 +269,7 @@ func (b *Bridge) allowed(handle string) bool {
 	return false
 }
 
-// Start watches Messages, listens for live sessions and handles requests
-// until ctx is done.
-func (b *Bridge) Start(ctx context.Context) {
-	b.ctx = ctx
+func (b *Bridge) defaults() {
 	if b.Run == nil {
 		b.Run = b.runClaude
 	}
@@ -168,20 +279,38 @@ func (b *Bridge) Start(ctx context.Context) {
 	if b.WorkingAfter == 0 {
 		b.WorkingAfter = 45 * time.Second
 	}
+	if b.ProgressEvery == 0 {
+		b.ProgressEvery = 60 * time.Second
+	}
+}
+
+// Start watches Messages, listens for live sessions and the approval gate,
+// and handles requests until ctx is done.
+func (b *Bridge) Start(ctx context.Context) {
+	b.ctx = ctx
+	b.defaults()
+	if b.CursorPath == "" {
+		b.CursorPath = cursorPath()
+	}
 	b.loadState()
 	if b.SocketPath != "" {
 		if err := b.listen(ctx); err != nil {
-			b.logf("live sessions unavailable: %v", err)
+			b.logf("live sessions and approvals unavailable: %v", err)
 		}
 	}
-	requests := make(chan Incoming, 32)
-	w := &Watcher{DB: b.DB, Handles: b.Config.Handles, MaxWait: 15 * time.Second}
+	requests := make(chan Incoming, 64)
+	w := &Watcher{DB: b.DB, Handles: b.Config.Handles, MaxWait: 15 * time.Second, Cursor: b.loadCursor()}
+	w.OnAdvance = b.saveCursor
 	if err := w.Start(); err != nil {
 		b.logf("can't read Messages yet (%v); will start once it can", err)
 	}
-	b.logf("on: %s may use Claude Code (home: %s, %s)", strings.Join(b.Config.Handles, ", "), b.Config.Dir, b.Config.PermissionMode)
+	b.logf("on: %s may use Claude Code (home: %s, %s, approvals %s)", strings.Join(b.Config.Handles, ", "), b.Config.Dir, b.Config.PermissionMode, b.Config.Approvals)
 	go w.Run(ctx, time.Second, func(ctx context.Context, m Incoming) error {
-		if !b.Wants(m) {
+		if m.FromMe {
+			if m.Reaction || m.Text == nil || !isOwnerCommand(*m.Text) {
+				return nil
+			}
+		} else if !b.Wants(m) {
 			return nil
 		}
 		select {
@@ -197,11 +326,104 @@ func (b *Bridge) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case m := <-requests:
-				req, _ := parseRequest(m.Text)
-				b.Handle(m.Handle, req, m.Files)
+				b.handleIncoming(m)
 			}
 		}
 	}()
+	b.reportLost()
+}
+
+// handleIncoming takes one message the watcher let through.
+func (b *Bridge) handleIncoming(m Incoming) {
+	if m.FromMe {
+		b.handleOwner(*m.Text, m.Replay)
+		return
+	}
+	req, _ := parseRequest(m.Text)
+	if m.Stale {
+		b.noteMissed(req, false)
+		return
+	}
+	if m.Replay {
+		b.noteMissed(req, true)
+	}
+	if m.Missing > 0 {
+		b.say("", fmt.Sprintf("⚠️ %d attached file(s) didn't finish downloading, so Claude Code won't get them. Send them again if it needs them.", m.Missing))
+		if !strings.HasPrefix(req, "/") {
+			req += fmt.Sprintf("\n\n(%d file(s) %s attached didn't download.)", m.Missing, b.agent())
+		}
+	}
+	b.Handle(m.Handle, req, m.Files)
+}
+
+func (b *Bridge) loadCursor() int64 {
+	var c struct {
+		RowID int64 `json:"rowid"`
+	}
+	if data, err := os.ReadFile(b.CursorPath); err == nil {
+		json.Unmarshal(data, &c)
+	}
+	return c.RowID
+}
+
+func (b *Bridge) saveCursor(rowid int64) {
+	if err := writeJSON0600(b.CursorPath, map[string]int64{"rowid": rowid}); err != nil {
+		b.logf("couldn't save the message cursor: %v", err)
+	}
+}
+
+// noteMissed collects requests sent while Baton was off; one message about
+// them goes out a moment later.
+func (b *Bridge) noteMissed(req string, picked bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if picked {
+		b.picked++
+	} else {
+		b.missed = append(b.missed, (&job{Text: req}).snippet())
+	}
+	if b.missedTimer == nil {
+		b.missedTimer = time.AfterFunc(2*time.Second, b.flushMissed)
+	}
+}
+
+func (b *Bridge) flushMissed() {
+	b.mu.Lock()
+	missed, picked := b.missed, b.picked
+	b.missed, b.picked, b.missedTimer = nil, 0, nil
+	b.mu.Unlock()
+	var parts []string
+	if picked > 0 {
+		parts = append(parts, fmt.Sprintf("↻ Baton was off for a while; picked up %d request(s) sent meanwhile.", picked))
+	}
+	if len(missed) > 0 {
+		parts = append(parts, fmt.Sprintf("↻ While Baton was off, %d request(s) were sent more than 10 minutes ago. They did not run; send them again if they're still needed:\n%s",
+			len(missed), "• "+strings.Join(missed, "\n• ")))
+	}
+	if len(parts) > 0 {
+		b.say("", strings.Join(parts, "\n"))
+	}
+}
+
+// reportLost tells the agent which tasks didn't finish when Baton last
+// stopped. They don't run again by themselves.
+func (b *Bridge) reportLost() {
+	b.mu.Lock()
+	lost := b.lost
+	b.lost = nil
+	b.mu.Unlock()
+	if len(lost) == 0 {
+		return
+	}
+	var lines []string
+	for _, j := range lost {
+		was := "was queued"
+		if j.State == "running" {
+			was = "was running"
+		}
+		lines = append(lines, fmt.Sprintf("• #%d %s (%s in %s)", j.ID, j.snippet(), was, j.Session))
+	}
+	b.say("", "↻ Baton restarted, and these tasks didn't finish. They won't run again by themselves; send them again if they're still needed:\n"+strings.Join(lines, "\n"))
 }
 
 func (b *Bridge) loadState() {
@@ -227,21 +449,42 @@ func (b *Bridge) loadState() {
 	if s := b.sessions[st.Current]; s != nil {
 		b.current = st.Current
 	}
+	b.nextTask = st.NextTask
+	b.ownerPaused = st.Paused
+	b.lost = st.Tasks
+	b.saveState() // the home folder may have changed, and the lost tasks are reported once
 }
 
-// saveState writes the background sessions. Call with b.mu held.
+// saveState writes the sessions, the unfinished tasks and the pause. Call
+// with b.mu held.
 func (b *Bridge) saveState() {
-	st := bridgeState{Current: b.current}
+	st := bridgeState{Current: b.current, NextTask: b.nextTask, Paused: b.ownerPaused}
 	for _, s := range b.sortedSessions() {
 		if s.live == nil {
 			s.mu.Lock()
 			st.Sessions = append(st.Sessions, &session{Name: s.Name, Dir: s.Dir, ClaudeID: s.ClaudeID})
+			if s.running != nil {
+				j := *s.running
+				j.State = "running"
+				st.Tasks = append(st.Tasks, &j)
+			}
+			for _, q := range s.queue {
+				j := *q
+				j.State = "queued"
+				st.Tasks = append(st.Tasks, &j)
+			}
 			s.mu.Unlock()
 		}
 	}
 	if err := writeJSON0600(b.StatePath, st); err != nil {
 		b.logf("couldn't save sessions: %v", err)
 	}
+}
+
+func (b *Bridge) save() {
+	b.mu.Lock()
+	b.saveState()
+	b.mu.Unlock()
 }
 
 // sortedSessions lists home first, then by name. Call with b.mu held.
@@ -266,7 +509,7 @@ func (b *Bridge) addBackground(s *session) {
 		ctx = context.Background()
 	}
 	sctx, stop := context.WithCancel(ctx)
-	s.jobs, s.stop = make(chan job, 32), stop
+	s.wake, s.stop = make(chan struct{}, 1), stop
 	b.sessions[s.Name] = s
 	go b.worker(sctx, s)
 }
@@ -295,13 +538,7 @@ func (b *Bridge) overLimit(now time.Time) (over, firstTime bool) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	keep := b.recent[:0]
-	for _, t := range b.recent {
-		if now.Sub(t) < time.Hour {
-			keep = append(keep, t)
-		}
-	}
-	b.recent = keep
+	b.pruneRecent(now)
 	if len(b.recent) >= b.Config.MaxPerHour {
 		first := !b.paused
 		b.paused = true
@@ -310,6 +547,17 @@ func (b *Bridge) overLimit(now time.Time) (over, firstTime bool) {
 	b.paused = false
 	b.recent = append(b.recent, now)
 	return false, false
+}
+
+// pruneRecent forgets requests older than an hour. Call with b.mu held.
+func (b *Bridge) pruneRecent(now time.Time) {
+	keep := b.recent[:0]
+	for _, t := range b.recent {
+		if now.Sub(t) < time.Hour {
+			keep = append(keep, t)
+		}
+	}
+	b.recent = keep
 }
 
 func (b *Bridge) handle() string {
@@ -324,18 +572,45 @@ func (b *Bridge) handle() string {
 	return ""
 }
 
+// controlCommands work even over the hourly limit or while paused: they are
+// how a runaway loop gets stopped and looked at.
+var controlCommands = map[string]bool{"/stop": true, "/cancel": true, "/status": true, "/queue": true, "/help": true, "/?": true,
+	"/sessions": true, "/list": true, "/ls": true}
+
+func isControl(text string) bool {
+	cmd, _, _ := strings.Cut(text, " ")
+	return controlCommands[strings.ToLower(cmd)]
+}
+
 // Handle takes one request from the agent: a command, "@session text", or
 // text for the current session.
 func (b *Bridge) Handle(handle, text string, files []string) {
 	b.mu.Lock()
 	b.lastHandle = handle
+	ownerPaused := b.ownerPaused
 	b.mu.Unlock()
-	if over, first := b.overLimit(time.Now()); over {
-		b.logf("over %d requests in the last hour: ignoring", b.Config.MaxPerHour)
-		if first {
-			b.say("", fmt.Sprintf("Paused: more than %d requests in the last hour. Try again later.", b.Config.MaxPerHour))
+	control := isControl(text)
+	if ownerPaused && !control {
+		b.mu.Lock()
+		tell := time.Since(b.pausedTold) > 10*time.Minute
+		if tell {
+			b.pausedTold = time.Now()
+		}
+		b.mu.Unlock()
+		b.logf("paused by the owner: ignoring a request")
+		if tell {
+			b.say("", "⏸ Baton is paused by the Mac's owner, so nothing runs. It starts again when they text: baton start")
 		}
 		return
+	}
+	if !control {
+		if over, first := b.overLimit(time.Now()); over {
+			b.logf("over %d requests in the last hour: ignoring", b.Config.MaxPerHour)
+			if first {
+				b.say("", fmt.Sprintf("Paused: more than %d requests in the last hour. Try again later. (/stop, /status and /queue still work.)", b.Config.MaxPerHour))
+			}
+			return
+		}
 	}
 	if text == "" && len(files) == 0 {
 		b.say("", "Send your request after claudecode::, for example: claudecode:: what changed in ~/repo today? Send claudecode:: /help for sessions.")
@@ -361,11 +636,13 @@ func (b *Bridge) Handle(handle, text string, files []string) {
 	if target == nil {
 		target = b.sessions[homeSession]
 	}
+	b.nextTask++
+	j := &job{ID: b.nextTask, Text: text, Files: files, Session: target.Name}
 	b.mu.Unlock()
-	b.dispatch(target, job{text: text, files: files})
+	b.dispatch(target, j)
 }
 
-func (b *Bridge) dispatch(s *session, j job) {
+func (b *Bridge) dispatch(s *session, j *job) {
 	if s.live != nil {
 		if err := s.live.request(j); err != nil {
 			b.logf("live session %s unreachable: %v", s.Name, err)
@@ -373,31 +650,37 @@ func (b *Bridge) dispatch(s *session, j job) {
 			b.mu.Lock()
 			home := b.sessions[homeSession]
 			b.mu.Unlock()
-			b.say("", fmt.Sprintf("The live session %s is gone; sending this to %s instead.", s.Name, homeSession))
+			b.say("", fmt.Sprintf("The live session %s is gone; sending #%d to %s instead.", s.Name, j.ID, homeSession))
+			j.Session = homeSession
 			b.dispatch(home, j)
 			return
 		}
-		b.logf("%s: request sent to the live session (%d chars)", s.Name, len(j.text))
+		s.mu.Lock()
+		s.liveSent = j
+		s.mu.Unlock()
+		b.logf("%s: task %d sent to the live session (%d chars)", s.Name, j.ID, len(j.Text))
+		b.say(s.Name, fmt.Sprintf("📨 #%d %s handed to the live session %s (a Claude Code window on the Mac). Its answer comes when it replies.", j.ID, j.snippet(), s.Name))
 		return
 	}
 	s.mu.Lock()
-	ahead := s.pending
-	if s.busy {
-		ahead++
-	}
-	s.pending++
-	s.mu.Unlock()
-	select {
-	case s.jobs <- j:
-	default:
-		s.mu.Lock()
-		s.pending--
+	if len(s.queue) >= maxQueue {
 		s.mu.Unlock()
-		b.say(s.Name, "Too many tasks waiting in this session; send it again later.")
+		b.say(s.Name, fmt.Sprintf("Too many tasks waiting in %s; #%d wasn't queued. Send it again later.", s.Name, j.ID))
 		return
 	}
+	ahead := len(s.queue)
+	if s.running != nil {
+		ahead++
+	}
+	s.queue = append(s.queue, j)
+	s.mu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+	b.save()
 	if ahead > 0 {
-		b.say(s.Name, fmt.Sprintf("Busy with another task; yours is queued (%d ahead).", ahead))
+		b.say(s.Name, fmt.Sprintf("⏳ QUEUED · #%d %s (%d ahead in %s)", j.ID, j.snippet(), ahead, s.Name))
 	}
 }
 
@@ -405,91 +688,172 @@ func (b *Bridge) dispatch(s *session, j job) {
 // conversation can only take one message at a time.
 func (b *Bridge) worker(ctx context.Context, s *session) {
 	for {
-		var j job
-		select {
-		case <-ctx.Done():
-			return
-		case j = <-s.jobs:
-		}
-		tctx, cancel := context.WithTimeout(ctx, time.Duration(b.Config.TimeoutMin)*time.Minute)
 		s.mu.Lock()
-		s.pending--
-		s.busy, s.cancel = true, cancel
-		sid, dir := s.ClaudeID, s.Dir
-		s.mu.Unlock()
-
-		prompt := j.text
-		if len(j.files) > 0 {
-			prompt += fmt.Sprintf("\n\n(%s attached: %s)", b.agent(), strings.Join(j.files, ", "))
+		if len(s.queue) == 0 {
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.wake:
+			}
+			continue
 		}
-		b.logf("%s: task (%d chars)", s.Name, len(prompt))
+		j := s.queue[0]
+		s.queue = s.queue[1:]
+		tctx, cancel := context.WithTimeout(ctx, time.Duration(b.Config.TimeoutMin)*time.Minute)
+		s.running, s.cancel, s.started, s.note, s.waiting = j, cancel, time.Now(), "", ""
+		sid, dir, firstStep := s.ClaudeID, s.Dir, s.stepN
+		s.mu.Unlock()
+		b.save()
+
+		prompt := j.Text
+		if len(j.Files) > 0 {
+			prompt += fmt.Sprintf("\n\n(%s attached: %s)", b.agent(), strings.Join(j.Files, ", "))
+		}
+		b.logf("%s: task %d (%d chars)", s.Name, j.ID, len(prompt))
 		start := time.Now()
-		working := time.AfterFunc(b.WorkingAfter, func() { b.say(s.Name, "Still working on it…") })
-		reply, newSID, err := b.Run(tctx, dir, prompt, sid)
-		working.Stop()
+		stopProgress := b.startProgress(s, j, firstStep)
+		res, err := b.Run(tctx, runSpec{Dir: dir, Prompt: prompt, SessionID: sid, Session: s.Name, Task: j.ID, Progress: s.record})
+		stopProgress()
 		timedOut := tctx.Err() == context.DeadlineExceeded
 		stopped := tctx.Err() == context.Canceled && ctx.Err() == nil
 		cancel()
 
 		s.mu.Lock()
-		s.busy, s.cancel = false, nil
-		if newSID != "" {
-			s.ClaudeID = newSID
+		s.running, s.cancel, s.waiting = nil, nil, ""
+		if res.SessionID != "" {
+			s.ClaudeID = res.SessionID
 		}
+		last := s.stepsSince(firstStep, 3)
 		s.mu.Unlock()
-		if ctx.Err() != nil { // session closed or Baton stopping
+		if ctx.Err() != nil { // session closed or Baton stopping: reported after a restart
 			return
 		}
-		b.mu.Lock()
-		b.saveState()
-		b.mu.Unlock()
+		b.save()
+		took := time.Since(start).Round(time.Second)
+		lastSteps := ""
+		if len(last) > 0 {
+			lastSteps = "\nLast steps: " + strings.Join(last, "; ")
+		}
 		switch {
 		case timedOut:
-			b.logf("%s: timed out", s.Name)
-			b.say(s.Name, fmt.Sprintf("Stopped: the task ran longer than %d minutes.", b.Config.TimeoutMin))
+			b.logf("%s: task %d timed out", s.Name, j.ID)
+			b.say(s.Name, fmt.Sprintf("%s\nStopped after %d minutes. Anything it started was stopped too.%s", tagLine(tagTimedOut, j), b.Config.TimeoutMin, lastSteps))
 		case stopped:
-			b.logf("%s: stopped", s.Name)
+			b.logf("%s: task %d stopped", s.Name, j.ID)
+			b.say(s.Name, fmt.Sprintf("%s\nStopped after %s, with anything it started.%s", tagLine(tagStopped, j), took, lastSteps))
 		case err != nil:
-			b.logf("%s: failed after %s: %v", s.Name, time.Since(start).Round(time.Second), err)
-			b.say(s.Name, "Error: "+err.Error())
+			b.logf("%s: task %d failed after %s: %v", s.Name, j.ID, took, err)
+			b.say(s.Name, tagLine(tagFailed, j)+"\n"+err.Error())
 		default:
-			text, files := extractFiles(reply)
-			b.logf("%s: answered in %s (%d chars, %d files)", s.Name, time.Since(start).Round(time.Second), len(text), len(files))
+			text, files := extractFiles(res.Reply)
+			text, tag := extractStatus(text)
+			b.logf("%s: task %d answered in %s (%d chars, %d files)", s.Name, j.ID, took, len(text), len(files))
 			if text == "" && len(files) == 0 {
-				text = "Done (no text reply)."
+				text = "(no text reply)"
 			}
-			if err := b.send(s.Name, dir, text, files); err != nil {
-				b.say(s.Name, "Couldn't send a file: "+err.Error())
+			if res.Fresh {
+				text = fmt.Sprintf("(Note: the earlier conversation in %s couldn't be resumed, so this ran in a new one without its memory.)\n%s", s.Name, text)
+			}
+			if err := b.send(s.Name, dir, tagLine(tag, j)+"\n"+text, files); err != nil {
+				b.say(s.Name, fmt.Sprintf("⚠️ #%d: couldn't send a file: %v", j.ID, err))
 			}
 		}
 	}
 }
 
+// startProgress sends progress updates while a task runs: the first after
+// WorkingAfter, then every ProgressEvery when something changed (or every 5
+// minutes regardless). The returned stop waits until no update is in flight.
+func (b *Bridge) startProgress(s *session, j *job, firstStep int) (stop func()) {
+	done, exited := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(exited)
+		t := time.NewTimer(b.WorkingAfter)
+		defer t.Stop()
+		lastN, lastNote, lastWait, lastAt := firstStep, "", "", time.Time{}
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+			s.mu.Lock()
+			n, note, waiting, elapsed := s.stepN, s.note, s.waiting, time.Since(s.started)
+			recent := s.stepsSince(firstStep, 2)
+			s.mu.Unlock()
+			if n != lastN || note != lastNote || waiting != lastWait || lastAt.IsZero() || time.Since(lastAt) >= 5*time.Minute {
+				msg := fmt.Sprintf("⏳ WORKING · #%d · %s", j.ID, roundDur(elapsed))
+				if note != "" {
+					msg += "\n" + note
+				}
+				if waiting != "" {
+					msg += "\n🔐 Waiting for the owner's " + waiting
+				}
+				if len(recent) > 0 && n != lastN {
+					msg += "\nLately: " + strings.Join(recent, "; ")
+				}
+				select {
+				case <-done:
+					return
+				default:
+				}
+				b.say(s.Name, msg)
+				lastN, lastNote, lastWait, lastAt = n, note, waiting, time.Now()
+			}
+			t.Reset(b.ProgressEvery)
+		}
+	}()
+	return func() {
+		close(done)
+		<-exited
+	}
+}
+
+func roundDur(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		return fmt.Sprintf("%dm %02ds", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	return fmt.Sprintf("%dh %02dm", int(d.Hours()), int(d.Minutes())%60)
+}
+
 // ---- commands ------------------------------------------------------------
 
-const helpText = `Commands (after claudecode::):
-/open <folder> [as <name>]: start a background session in that folder (created if missing) and talk to it
+func (b *Bridge) helpText() string {
+	return fmt.Sprintf(`Commands (after claudecode::):
+/open <folder> [as <name>]: open a session in an existing folder and talk to it (relative paths start in %[1]s)
+/create <folder> [as <name>]: make a new, empty folder and open a session in it
 /sessions: list sessions; * is the one you're talking to
 /use <name>: talk to that session
 @<name> <task>: send one task to a session without switching
-/stop [name]: stop the running task
+/status [name]: what a session is doing, its queue and its last actions
+/queue: every running and queued task, by number
+/cancel #<n>: cancel task n (stops it if it's running)
+/stop [name]: stop the running task and drop the queue
 /new [name]: forget the conversation and start fresh
 /close [name]: close a session (you go back to home)
-Anything else goes to the current session. Live sessions are Claude Code windows open on the Mac.`
+Each task gets a number. Answers start with ✅ DONE, ❌ FAILED, ❓ NEEDS INPUT, ⏹ STOPPED or ⏱ TIMED OUT and the number. Reply to a ❓ NEEDS INPUT in the same session. Risky actions wait for the Mac owner's approval.
+Anything else goes to the current session. Live sessions are Claude Code windows open on the Mac.`, tildePath(b.Config.Dir))
+}
 
 func (b *Bridge) command(text string) {
 	cmd, rest, _ := strings.Cut(text, " ")
 	cmd, rest = strings.ToLower(cmd), strings.TrimSpace(rest)
 	switch cmd {
 	case "/help", "/?":
-		b.say("", helpText)
+		b.say("", b.helpText())
 	case "/sessions", "/list", "/ls":
 		b.mu.Lock()
 		t := b.listText()
 		b.mu.Unlock()
 		b.say("", t)
 	case "/open":
-		b.open(rest)
+		b.open(rest, false)
+	case "/create", "/mkdir":
+		b.open(rest, true)
 	case "/use", "/switch":
 		b.mu.Lock()
 		s := b.sessions[strings.ToLower(rest)]
@@ -503,40 +867,22 @@ func (b *Bridge) command(text string) {
 		b.saveState()
 		b.mu.Unlock()
 		b.say(s.Name, fmt.Sprintf("Now talking to %s (%s, %s).", s.Name, s.kind(), tildePath(s.Dir)))
+	case "/status":
+		if rest == "" {
+			b.say("", b.overview())
+			return
+		}
+		if s := b.find(rest); s != nil {
+			b.say(s.Name, b.sessionStatus(s))
+		}
+	case "/queue", "/tasks":
+		b.say("", b.queueText())
 	case "/stop", "/cancel":
-		s := b.find(rest)
-		if s == nil {
+		if strings.HasPrefix(rest, "#") || (rest != "" && strings.Trim(rest, "0123456789") == "") {
+			b.cancelTask(strings.TrimPrefix(rest, "#"))
 			return
 		}
-		if s.live != nil {
-			s.live.notify(b.agent() + " asked to stop the current task. Stop what you're doing and reply with where you got to.")
-			b.say(s.Name, "Asked the live session to stop.")
-			return
-		}
-		s.mu.Lock()
-		dropped := 0
-		for drained := false; !drained; {
-			select {
-			case <-s.jobs:
-				s.pending--
-				dropped++
-			default:
-				drained = true
-			}
-		}
-		cancel, busy := s.cancel, s.busy
-		s.mu.Unlock()
-		if cancel != nil {
-			cancel()
-		}
-		switch {
-		case busy && dropped > 0:
-			b.say(s.Name, fmt.Sprintf("Stopped the running task and dropped %d queued.", dropped))
-		case busy:
-			b.say(s.Name, "Stopped.")
-		default:
-			b.say(s.Name, "Nothing was running.")
-		}
+		b.stopSession(rest)
 	case "/new", "/reset", "/clear":
 		s := b.find(rest)
 		if s == nil {
@@ -549,15 +895,181 @@ func (b *Bridge) command(text string) {
 		s.mu.Lock()
 		s.ClaudeID = ""
 		s.mu.Unlock()
-		b.mu.Lock()
-		b.saveState()
-		b.mu.Unlock()
+		b.save()
 		b.say(s.Name, "Started a new conversation.")
 	case "/close", "/end":
 		b.close(rest)
 	default:
-		b.say("", fmt.Sprintf("Unknown command %s.\n%s", cmd, helpText))
+		b.say("", fmt.Sprintf("Unknown command %s.\n%s", cmd, b.helpText()))
 	}
+}
+
+// stopSession stops a session's running task and drops its queue.
+func (b *Bridge) stopSession(name string) {
+	s := b.find(name)
+	if s == nil {
+		return
+	}
+	if s.live != nil {
+		s.live.notify(b.agent() + " asked to stop the current task. Stop what you're doing and reply with where you got to.")
+		b.say(s.Name, "Asked the live session to stop.")
+		return
+	}
+	s.mu.Lock()
+	var dropped []string
+	for _, j := range s.queue {
+		dropped = append(dropped, fmt.Sprintf("#%d", j.ID))
+	}
+	s.queue = nil
+	cancel, running := s.cancel, s.running
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel() // the worker reports ⏹ STOPPED
+	}
+	b.save()
+	switch {
+	case len(dropped) > 0:
+		b.say(s.Name, "Dropped queued "+strings.Join(dropped, ", ")+".")
+	case running == nil:
+		b.say(s.Name, "Nothing was running in "+s.Name+".")
+	}
+}
+
+// cancelTask cancels one task by number: dropped if queued, stopped if
+// running.
+func (b *Bridge) cancelTask(num string) {
+	var id int
+	if _, err := fmt.Sscan(num, &id); err != nil || id <= 0 {
+		b.say("", "Which task? For example: claudecode:: /cancel #3 (/queue lists them)")
+		return
+	}
+	b.mu.Lock()
+	sessions := b.sortedSessions()
+	b.mu.Unlock()
+	for _, s := range sessions {
+		s.mu.Lock()
+		if s.running != nil && s.running.ID == id {
+			cancel := s.cancel
+			s.mu.Unlock()
+			if cancel != nil {
+				cancel() // the worker reports ⏹ STOPPED
+			}
+			return
+		}
+		for i, j := range s.queue {
+			if j.ID == id {
+				s.queue = append(s.queue[:i:i], s.queue[i+1:]...)
+				s.mu.Unlock()
+				b.save()
+				b.say(s.Name, fmt.Sprintf("✖ Cancelled #%d %s; it hadn't started.", id, j.snippet()))
+				return
+			}
+		}
+		s.mu.Unlock()
+	}
+	b.say("", fmt.Sprintf("No task #%d is running or queued. /queue lists them.", id))
+}
+
+// overview is /status without a name: the current session, plus anything
+// running elsewhere.
+func (b *Bridge) overview() string {
+	b.mu.Lock()
+	cur := b.sessions[b.current]
+	sessions := b.sortedSessions()
+	paused, ownerPaused := b.paused, b.ownerPaused
+	b.pruneRecent(time.Now())
+	used := len(b.recent)
+	b.mu.Unlock()
+	var lines []string
+	if ownerPaused {
+		lines = append(lines, "⏸ Paused by the Mac's owner: nothing runs until they text “baton start”.")
+	} else if paused {
+		lines = append(lines, fmt.Sprintf("⏸ Over the limit of %d requests an hour.", b.Config.MaxPerHour))
+	}
+	if cur != nil {
+		lines = append(lines, b.sessionStatus(cur))
+	}
+	for _, s := range sessions {
+		if s == cur {
+			continue
+		}
+		s.mu.Lock()
+		busy := s.running != nil
+		var r string
+		if busy {
+			r = fmt.Sprintf("%s: working on #%d %s for %s", s.Name, s.running.ID, s.running.snippet(), roundDur(time.Since(s.started)))
+			if len(s.queue) > 0 {
+				r += fmt.Sprintf(", %d queued", len(s.queue))
+			}
+		}
+		s.mu.Unlock()
+		if busy {
+			lines = append(lines, r)
+		}
+	}
+	if b.Config.MaxPerHour > 0 {
+		lines = append(lines, fmt.Sprintf("Requests in the last hour: %d of %d.", used, b.Config.MaxPerHour))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// sessionStatus describes one session: folder, what it's doing, its queue and
+// its last actions.
+func (b *Bridge) sessionStatus(s *session) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lines := []string{fmt.Sprintf("%s · %s · %s", s.Name, s.kind(), tildePath(s.Dir))}
+	switch {
+	case s.live != nil:
+		if s.liveSent != nil {
+			lines = append(lines, fmt.Sprintf("Last task handed to it: #%d %s", s.liveSent.ID, s.liveSent.snippet()))
+		}
+		lines = append(lines, "It's a Claude Code window on the Mac; its progress shows there.")
+		return strings.Join(lines, "\n")
+	case s.running != nil:
+		lines = append(lines, fmt.Sprintf("▶️ Working on #%d %s for %s", s.running.ID, s.running.snippet(), roundDur(time.Since(s.started))))
+		if s.note != "" {
+			lines = append(lines, "Progress: "+s.note)
+		}
+		if s.waiting != "" {
+			lines = append(lines, "🔐 Waiting for the owner's "+s.waiting)
+		}
+	default:
+		lines = append(lines, "💤 Idle")
+	}
+	if len(s.queue) > 0 {
+		var q []string
+		for _, j := range s.queue {
+			q = append(q, fmt.Sprintf("#%d %s", j.ID, j.snippet()))
+		}
+		lines = append(lines, "Queued: "+strings.Join(q, ", "))
+	}
+	if last := s.recentSteps(3); len(last) > 0 {
+		lines = append(lines, "Last actions: "+strings.Join(last, "; "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (b *Bridge) queueText() string {
+	b.mu.Lock()
+	sessions := b.sortedSessions()
+	b.mu.Unlock()
+	var lines []string
+	for _, s := range sessions {
+		s.mu.Lock()
+		if s.running != nil {
+			lines = append(lines, fmt.Sprintf("#%d %s · running %s · %s", s.running.ID, s.Name, roundDur(time.Since(s.started)), s.running.snippet()))
+		}
+		for _, j := range s.queue {
+			lines = append(lines, fmt.Sprintf("#%d %s · queued · %s", j.ID, s.Name, j.snippet()))
+		}
+		s.mu.Unlock()
+	}
+	if len(lines) == 0 {
+		return "No tasks running or queued."
+	}
+	sort.SliceStable(lines, func(i, k int) bool { return lines[i] < lines[k] })
+	return "Tasks:\n" + strings.Join(lines, "\n")
 }
 
 // find returns the named session, or the current one when name is empty, and
@@ -586,11 +1098,11 @@ func (b *Bridge) listText() string {
 		}
 		s.mu.Lock()
 		state := ""
-		if s.busy {
-			state = ", working"
+		if s.running != nil {
+			state = fmt.Sprintf(", working on #%d", s.running.ID)
 		}
-		if s.pending > 0 {
-			state += fmt.Sprintf(", %d queued", s.pending)
+		if len(s.queue) > 0 {
+			state += fmt.Sprintf(", %d queued", len(s.queue))
 		}
 		s.mu.Unlock()
 		lines = append(lines, fmt.Sprintf("%s%s: %s, %s%s", mark, s.Name, s.kind(), tildePath(s.Dir), state))
@@ -624,26 +1136,53 @@ func resolveDir(p, base string) string {
 	return filepath.Clean(p)
 }
 
-func (b *Bridge) open(arg string) {
+// open starts a background session in a folder. /open needs the folder to
+// exist (and suggests near matches when it doesn't); /create makes it. A
+// folder outside the home session's folder needs the owner's approval.
+func (b *Bridge) open(arg string, create bool) {
 	folder, name := arg, ""
 	if i := strings.LastIndex(strings.ToLower(arg), " as "); i >= 0 {
 		folder, name = arg[:i], strings.TrimSpace(arg[i+4:])
 	}
 	dir := resolveDir(folder, b.Config.Dir)
 	if dir == "" {
-		b.say("", "Which folder? For example: claudecode:: /open ~/repo/my-project")
+		b.say("", fmt.Sprintf("Which folder? For example: claudecode:: /open %s/my-project", tildePath(b.Config.Dir)))
 		return
 	}
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && !info.IsDir():
+		b.say("", fmt.Sprintf("%s is a file, not a folder.", tildePath(dir)))
+		return
+	case err != nil && !create:
+		b.say("", b.missingFolder(dir))
+		return
+	}
+	if b.Config.Approvals != approvalsOff && !within(dir, b.Config.Dir) {
+		a := b.requestApproval("", 0, fmt.Sprintf("open a session in %s, outside %s", tildePath(dir), tildePath(b.Config.Dir)),
+			"Claude Code would work in that folder with full access")
+		go func() {
+			if <-a.done {
+				b.openNow(dir, name, create)
+			}
+		}()
+		return
+	}
+	b.openNow(dir, name, create)
+}
+
+func (b *Bridge) openNow(dir, name string, create bool) {
 	created := false
-	if info, err := os.Stat(dir); err != nil {
+	if _, err := os.Stat(dir); err != nil {
+		if !create {
+			b.say("", b.missingFolder(dir))
+			return
+		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			b.say("", fmt.Sprintf("Couldn't create %s: %v", tildePath(dir), err))
 			return
 		}
 		created = true
-	} else if !info.IsDir() {
-		b.say("", fmt.Sprintf("%s is a file, not a folder.", tildePath(dir)))
-		return
 	}
 	b.mu.Lock()
 	if name == "" {
@@ -663,12 +1202,75 @@ func (b *Bridge) open(arg string) {
 	b.current = s.Name
 	b.saveState()
 	b.mu.Unlock()
-	note := ""
-	if created {
-		note = " (created the folder)"
-	}
 	b.logf("opened %s in %s", s.Name, dir)
-	b.say(s.Name, fmt.Sprintf("Opened session %s in %s%s. Your next messages go to it; claudecode:: /close when you're done.", s.Name, tildePath(dir), note))
+	if created {
+		b.say(s.Name, fmt.Sprintf("📁 Created a new, empty folder %s and opened session %s in it. Your next messages go to it; claudecode:: /close when you're done.", tildePath(dir), s.Name))
+		return
+	}
+	b.say(s.Name, fmt.Sprintf("Opened session %s in %s. Your next messages go to it; claudecode:: /close when you're done.", s.Name, tildePath(dir)))
+}
+
+// missingFolder says a folder doesn't exist, with near matches.
+func (b *Bridge) missingFolder(dir string) string {
+	msg := tildePath(dir) + " doesn't exist."
+	if near := nearFolders(dir); len(near) > 0 {
+		for i, n := range near {
+			near[i] = tildePath(n)
+		}
+		msg += " Did you mean " + strings.Join(near, " or ") + "? Open it with: claudecode:: /open " + near[0]
+	}
+	return msg + "\nTo make a new, empty folder there instead: claudecode:: /create " + tildePath(dir)
+}
+
+// nearFolders finds up to 3 folders next to dir with a similar name.
+func nearFolders(dir string) []string {
+	parent, want := filepath.Dir(dir), strings.ToLower(filepath.Base(dir))
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil
+	}
+	type cand struct {
+		path string
+		d    int
+	}
+	var cs []cand
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		got := strings.ToLower(e.Name())
+		d := editDistance(want, got)
+		if d <= max(2, len(want)/4) || (len(want) >= 3 && (strings.Contains(got, want) || strings.Contains(want, got) && len(got) >= 3)) {
+			cs = append(cs, cand{filepath.Join(parent, e.Name()), d})
+		}
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].d < cs[j].d })
+	var out []string
+	for i := 0; i < len(cs) && i < 3; i++ {
+		out = append(out, cs[i].path)
+	}
+	return out
+}
+
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur := make([]int, len(rb)+1)
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(rb)]
 }
 
 func (b *Bridge) close(name string) {
@@ -698,10 +1300,21 @@ func (b *Bridge) close(name string) {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	var dropped []string
+	if s.running != nil {
+		dropped = append(dropped, fmt.Sprintf("#%d", s.running.ID))
+	}
+	for _, j := range s.queue {
+		dropped = append(dropped, fmt.Sprintf("#%d", j.ID))
+	}
+	s.queue = nil
 	sid := s.ClaudeID
 	s.mu.Unlock()
 	b.logf("closed %s", s.Name)
 	msg := fmt.Sprintf("Closed %s. Now talking to home.", s.Name)
+	if len(dropped) > 0 {
+		msg += " Stopped and dropped " + strings.Join(dropped, ", ") + "."
+	}
 	if sid != "" {
 		msg += fmt.Sprintf(" (To read it on the Mac: cd %s && claude --resume %s)", tildePath(s.Dir), sid)
 	}
@@ -817,24 +1430,28 @@ func splitMessage(text string, n int) []string {
 	return parts
 }
 
-// ---- live sessions ---------------------------------------------------------
+// ---- live sessions and the approval gate -------------------------------------
 
 // Frames on the local socket, one JSON object per line.
 //
-// channel → baton: hello{dir}, reply{id, text, files}
-// baton → channel: welcome{name, agent}, request{text, files}, notice{text},
+// live channel → baton: hello{dir}, reply{id, text, files}
+// baton → live channel: welcome{name, agent}, request{task, text, files},
 //
-//	result{id, ok, error}, closed{text}
+//	notice{text}, result{id, ok, error}, closed{text}
+//
+// gate → baton: approval{name, task, text, reason}; baton → gate: decision{ok, text}
 type hubFrame struct {
-	Type  string   `json:"type"`
-	ID    int64    `json:"id,omitempty"`
-	Name  string   `json:"name,omitempty"`
-	Agent string   `json:"agent,omitempty"`
-	Dir   string   `json:"dir,omitempty"`
-	Text  string   `json:"text,omitempty"`
-	Files []string `json:"files,omitempty"`
-	OK    bool     `json:"ok,omitempty"`
-	Error string   `json:"error,omitempty"`
+	Type   string   `json:"type"`
+	ID     int64    `json:"id,omitempty"`
+	Task   int      `json:"task,omitempty"`
+	Name   string   `json:"name,omitempty"`
+	Agent  string   `json:"agent,omitempty"`
+	Dir    string   `json:"dir,omitempty"`
+	Text   string   `json:"text,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+	Files  []string `json:"files,omitempty"`
+	OK     bool     `json:"ok,omitempty"`
+	Error  string   `json:"error,omitempty"`
 }
 
 type liveConn struct {
@@ -849,8 +1466,8 @@ func (l *liveConn) write(f hubFrame) error {
 	return json.NewEncoder(l.conn).Encode(f)
 }
 
-func (l *liveConn) request(j job) error {
-	return l.write(hubFrame{Type: "request", Text: j.text, Files: j.files})
+func (l *liveConn) request(j *job) error {
+	return l.write(hubFrame{Type: "request", Task: j.ID, Text: j.Text, Files: j.Files})
 }
 
 func (l *liveConn) notify(text string) { l.write(hubFrame{Type: "notice", Text: text}) }
@@ -880,27 +1497,38 @@ func (b *Bridge) listen(ctx context.Context) error {
 			c, err := ln.Accept()
 			if err != nil {
 				if ctx.Err() == nil {
-					b.logf("live sessions: accept failed: %v", err)
+					b.logf("socket: accept failed: %v", err)
 				}
 				return
 			}
-			go b.serveLive(c)
+			go b.serveConn(c)
 		}
 	}()
 	return nil
 }
 
-func (b *Bridge) serveLive(c net.Conn) {
+// serveConn reads the first frame of a connection: a live session's hello or
+// the gate's approval request.
+func (b *Bridge) serveConn(c net.Conn) {
 	defer c.Close()
 	sc := bufio.NewScanner(c)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	if !sc.Scan() {
 		return
 	}
-	var hello hubFrame
-	if json.Unmarshal(sc.Bytes(), &hello) != nil || hello.Type != "hello" {
+	var first hubFrame
+	if json.Unmarshal(sc.Bytes(), &first) != nil {
 		return
 	}
+	switch first.Type {
+	case "approval":
+		b.serveGate(c, first)
+	case "hello":
+		b.serveLive(c, sc, first)
+	}
+}
+
+func (b *Bridge) serveLive(c net.Conn, sc *bufio.Scanner, hello hubFrame) {
 	dir := filepath.Clean(hello.Dir)
 	lc := &liveConn{conn: c}
 	b.mu.Lock()
@@ -941,96 +1569,4 @@ func (b *Bridge) dropLive(s *session) {
 		b.current = homeSession
 	}
 	b.logf("live session %s left", s.Name)
-}
-
-// ---- running claude --------------------------------------------------------
-
-type claudeResult struct {
-	Type      string `json:"type"`
-	Subtype   string `json:"subtype"`
-	IsError   bool   `json:"is_error"`
-	Result    string `json:"result"`
-	SessionID string `json:"session_id"`
-}
-
-func (b *Bridge) runClaude(ctx context.Context, dir, prompt, sessionID string) (string, string, error) {
-	res, err := b.claudeOnce(ctx, dir, prompt, sessionID)
-	if err != nil && sessionID != "" && ctx.Err() == nil && res.SessionID == "" {
-		// The saved conversation may be gone: start a new one.
-		b.logf("resume failed (%v): starting a new conversation", err)
-		res, err = b.claudeOnce(ctx, dir, prompt, "")
-	}
-	return res.Result, res.SessionID, err
-}
-
-func (b *Bridge) claudeOnce(ctx context.Context, dir, prompt, sessionID string) (claudeResult, error) {
-	var res claudeResult
-	args := []string{"-p", "--output-format", "json",
-		"--permission-mode", b.Config.PermissionMode,
-		"--append-system-prompt", systemPrompt(b.agent())}
-	if sessionID != "" {
-		args = append(args, "--resume", sessionID)
-	}
-	cmd := exec.CommandContext(ctx, b.Config.Claude, args...)
-	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader(prompt) // never on the command line, where it could read as a flag
-	cmd.Env = claudeEnv()
-	cmd.WaitDelay = 10 * time.Second
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, runErr := cmd.Output()
-	if ctx.Err() != nil {
-		return res, ctx.Err()
-	}
-	if err := json.Unmarshal(out, &res); err != nil || res.Type != "result" {
-		msg := strings.TrimSpace(string(out) + " " + stderr.String())
-		if msg == "" && runErr != nil {
-			msg = runErr.Error()
-		}
-		if len(msg) > 300 {
-			msg = msg[:300] + "…"
-		}
-		return claudeResult{}, errors.New("Claude Code didn't answer: " + msg)
-	}
-	if res.IsError {
-		if res.Result == "" {
-			res.Result = res.Subtype
-		}
-		return res, errors.New(res.Result)
-	}
-	return res, nil
-}
-
-// claudeEnv is Claude Code's environment. Its login lives in the keychain,
-// which it finds by USER: launchd doesn't always set it.
-func claudeEnv() []string {
-	env := append(os.Environ(), "PATH="+claudePath())
-	if os.Getenv("USER") == "" {
-		if u, err := user.Current(); err == nil {
-			env = append(env, "USER="+u.Username, "LOGNAME="+u.Username)
-		}
-	}
-	return env
-}
-
-// claudePath is PATH for Claude Code: the LaunchAgent's own is only
-// /usr/bin:/bin:/usr/sbin:/sbin, without Homebrew, git or node.
-func claudePath() string {
-	dirs := []string{
-		filepath.Join(homeDir(), ".local", "bin"),
-		"/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin",
-		"/usr/bin", "/bin", "/usr/sbin", "/sbin",
-	}
-	if p := os.Getenv("PATH"); p != "" {
-		dirs = append(dirs, filepath.SplitList(p)...)
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, d := range dirs {
-		if d != "" && !seen[d] {
-			seen[d] = true
-			out = append(out, d)
-		}
-	}
-	return strings.Join(out, string(os.PathListSeparator))
 }

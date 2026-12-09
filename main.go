@@ -25,7 +25,7 @@ Usage:
   baton setup --handle <agent's number or email> [options]   set up, or change settings
   baton intro                  print the message that teaches your agent to use Baton
   baton live [claude options]  open Claude Code in this folder, connected to your agent
-  baton status                 show settings, sessions and whether Messages is readable
+  baton status                 show settings, sessions, tasks and whether Messages is readable
   baton logs                   follow the log
   baton stop | start           stop or start the background service
   baton uninstall              stop Baton and remove ~/.baton
@@ -39,6 +39,11 @@ Options for setup:
   --claude PATH            the claude binary (found automatically)
   --timeout MINUTES        stop a background task after this long (default 180)
   --max-per-hour N         pause after N requests in an hour, to stop runaway loops (default 60; -1: no limit)
+  --approvals risky|off    risky (default): deleting outside the session's folder, force-pushing, touching secrets
+                           and similar actions wait until you text "approve <code>" from your own phone
+
+From your own phone, in the chat with your agent: "approve 1234" / "deny 1234" answers an approval,
+"baton stop" stops everything and pauses Baton, "baton start" resumes, "baton status" shows what's going on.
 `
 
 func main() {
@@ -69,6 +74,8 @@ func main() {
 		code = cmdRun()
 	case "channel": // what `live` runs inside Claude Code
 		code = cmdChannel()
+	case "gate": // Claude Code's PreToolUse hook in background sessions
+		code = cmdGate()
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	case "help", "--help", "-h":
@@ -117,7 +124,7 @@ func cmdRun() int {
 	}
 	logger.Printf("baton %s starting", version)
 	go reportAccess(ctx)
-	b := &Bridge{Config: cfg, DB: ChatDB{Path: chatDBPath()}, Sender: newMessagesSender(), Logger: logger, SocketPath: socketPath()}
+	b := &Bridge{Config: cfg, DB: ChatDB{Path: chatDBPath()}, Sender: newMessagesSender(), Logger: logger, SocketPath: socketPath(), GateCommand: executablePath()}
 	b.Start(ctx)
 	<-ctx.Done()
 	logger.Printf("stopped")
@@ -212,6 +219,12 @@ func cmdSetup(args []string) int {
 				return 2
 			}
 			cfg.TimeoutMin = n
+		case "--approvals":
+			if val != approvalsRisky && val != approvalsOff {
+				fmt.Fprintf(os.Stderr, "--approvals takes risky or off\n")
+				return 2
+			}
+			cfg.Approvals = val
 		case "--max-per-hour":
 			if _, err := fmt.Sscan(val, &n); err != nil || n == 0 || n < -1 {
 				fmt.Fprintf(os.Stderr, "--max-per-hour takes a number, or -1 for no limit\n")
@@ -288,6 +301,10 @@ func cmdSetup(args []string) int {
 	}
 
 	fmt.Printf("\nAll set: %s can now use Claude Code on this Mac (%s).\n", strings.Join(cfg.Handles, ", "), cfg.PermissionMode)
+	if cfg.Approvals != approvalsOff {
+		fmt.Println("Risky actions wait for your OK: reply \"approve <code>\" from your own phone in the chat with your agent.")
+		fmt.Println("Texting \"baton stop\" there stops everything; \"baton start\" resumes.")
+	}
 	fmt.Println("\nNext:")
 	fmt.Println("  1. Run: baton intro   and send that message to your agent, so it knows how to use Baton.")
 	fmt.Println("  2. The first reply makes macOS ask to let Baton control Messages: click OK.")
@@ -395,8 +412,12 @@ func cmdStatus() int {
 		limit = "no hourly limit"
 	}
 	fmt.Printf("Agent: %s (%s)\n", cfg.AgentName, strings.Join(cfg.Handles, ", "))
-	fmt.Printf("Home folder: %s\nClaude Code: %s\nPermissions: %s\nLimits: %d min a task, %s\n\n",
-		tildePath(cfg.Dir), cfg.Claude, cfg.PermissionMode, cfg.TimeoutMin, limit)
+	approvals := "risky actions wait for your OK (approve <code> from your phone)"
+	if cfg.Approvals == approvalsOff {
+		approvals = "off"
+	}
+	fmt.Printf("Home folder: %s\nClaude Code: %s\nPermissions: %s\nApprovals: %s\nLimits: %d min a task, %s\n\n",
+		tildePath(cfg.Dir), cfg.Claude, cfg.PermissionMode, approvals, cfg.TimeoutMin, limit)
 	fmt.Printf("%s Background service running\n", mark(launchAgentLoaded()))
 	if ok, reported := backgroundAccess(time.Now().Add(-time.Minute)); reported {
 		fmt.Printf("%s Messages readable by the background service\n", mark(ok))
@@ -404,7 +425,12 @@ func cmdStatus() int {
 		fmt.Println("? The background service hasn't reported in the last minute")
 	}
 	var st bridgeState
-	if data, err := os.ReadFile(statePath()); err == nil && json.Unmarshal(data, &st) == nil && len(st.Sessions) > 0 {
+	data, _ := os.ReadFile(statePath())
+	json.Unmarshal(data, &st)
+	if st.Paused {
+		fmt.Println("⏸ Paused from your phone: text \"baton start\" in the chat with your agent to resume")
+	}
+	if len(st.Sessions) > 0 {
 		fmt.Println("\nBackground sessions (* is current):")
 		for _, s := range st.Sessions {
 			m := " "
@@ -416,6 +442,12 @@ func cmdStatus() int {
 				resume = fmt.Sprintf("   open it here: cd %q && claude --resume %s", s.Dir, s.ClaudeID)
 			}
 			fmt.Printf(" %s %s: %s%s\n", m, s.Name, tildePath(s.Dir), resume)
+		}
+	}
+	if len(st.Tasks) > 0 {
+		fmt.Println("\nTasks:")
+		for _, j := range st.Tasks {
+			fmt.Printf("   #%d %s, %s: %s\n", j.ID, j.Session, j.State, j.snippet())
 		}
 	}
 	fmt.Printf("\nLog: %s (baton logs)\n", tildePath(logPath()))

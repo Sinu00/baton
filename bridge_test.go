@@ -112,30 +112,38 @@ type fakeClaude struct {
 	mu    sync.Mutex
 	calls []runCall
 	reply func(c runCall) string
-	block chan struct{} // when set, runs wait for it (or for cancel)
+	steps []progressEvent // reported before the run blocks or answers
+	fresh bool            // pretend the resume failed
+	block chan struct{}   // when set, runs wait for it (or for cancel)
 }
 
-func (f *fakeClaude) run(ctx context.Context, dir, prompt, sid string) (string, string, error) {
-	c := runCall{dir, prompt, sid}
+func (f *fakeClaude) run(ctx context.Context, spec runSpec) (runResult, error) {
+	c := runCall{spec.Dir, spec.Prompt, spec.SessionID}
 	f.mu.Lock()
 	f.calls = append(f.calls, c)
-	block := f.block
+	block, steps := f.block, f.steps
 	f.mu.Unlock()
+	for _, ev := range steps {
+		if spec.Progress != nil {
+			spec.Progress(ev)
+		}
+	}
 	if block != nil {
 		select {
 		case <-block:
 		case <-ctx.Done():
-			return "", "", ctx.Err()
+			return runResult{}, ctx.Err()
 		}
 	}
-	reply := "answer to " + prompt
+	reply := "answer to " + spec.Prompt
 	if f.reply != nil {
 		reply = f.reply(c)
 	}
-	if sid == "" {
-		sid = "sid-" + filepath.Base(dir)
+	sid := spec.SessionID
+	if sid == "" || f.fresh {
+		sid = "sid-" + filepath.Base(spec.Dir)
 	}
-	return reply, sid, nil
+	return runResult{Reply: reply, SessionID: sid, Fresh: f.fresh}, nil
 }
 
 func (f *fakeClaude) callList() []runCall {
@@ -196,7 +204,7 @@ func waitSent(t *testing.T, s *fakeSender, n int) []string {
 func withoutQueued(msgs []string) []string {
 	var out []string
 	for _, m := range msgs {
-		if !strings.Contains(m, "Busy with another task") {
+		if !strings.Contains(m, "⏳ QUEUED") {
 			out = append(out, m)
 		}
 	}
@@ -213,22 +221,22 @@ func TestBridgeSessions(t *testing.T) {
 	startNoWatch(t, b)
 
 	b.Handle(agentHandle, "hello", nil)
-	if got := last(waitSent(t, sender, 1)); got != "[Claude Code · home] answer to hello" {
+	if got := last(waitSent(t, sender, 1)); got != "[Claude Code · home] ✅ DONE · #1 “hello”\nanswer to hello" {
 		t.Fatalf("home reply %q", got)
 	}
 
-	b.Handle(agentHandle, "/open repo/yt-video-skill", nil)
+	b.Handle(agentHandle, "/create repo/yt-video-skill", nil)
 	got := last(waitSent(t, sender, 2))
 	proj := filepath.Join(home, "repo", "yt-video-skill")
-	if !strings.HasPrefix(got, "[Claude Code · yt-video-skill] Opened session yt-video-skill in ~/repo/yt-video-skill (created the folder)") {
-		t.Fatalf("open: %q", got)
+	if !strings.HasPrefix(got, "[Claude Code · yt-video-skill] 📁 Created a new, empty folder ~/repo/yt-video-skill and opened session yt-video-skill in it.") {
+		t.Fatalf("create: %q", got)
 	}
 	if info, err := os.Stat(proj); err != nil || !info.IsDir() {
 		t.Fatal("folder not created")
 	}
 
 	b.Handle(agentHandle, "make the video", nil)
-	if got := last(waitSent(t, sender, 3)); got != "[Claude Code · yt-video-skill] answer to make the video" {
+	if got := last(waitSent(t, sender, 3)); got != "[Claude Code · yt-video-skill] ✅ DONE · #2 “make the video”\nanswer to make the video" {
 		t.Fatalf("project reply %q", got)
 	}
 	b.Handle(agentHandle, "@home what's up", nil)
@@ -297,7 +305,7 @@ func TestBridgeSendsFiles(t *testing.T) {
 	startNoWatch(t, b)
 	b.Handle(agentHandle, "render", []string{"/att/photo.jpg"})
 	got := waitSent(t, sender, 2)
-	if got[0] != agentHandle+"|[Claude Code · home] Here it is." || got[1] != agentHandle+"|file:"+realPath(t, video) {
+	if got[0] != agentHandle+"|[Claude Code · home] ✅ DONE · #1 “render”\nHere it is." || got[1] != agentHandle+"|file:"+realPath(t, video) {
 		t.Fatalf("sent %q", got)
 	}
 	if p := claude.callList()[0].prompt; p != "render\n\n(Instinct attached: /att/photo.jpg)" {
@@ -336,7 +344,7 @@ func TestBridgeRefusesFilesOutsideSession(t *testing.T) {
 		reply = "Done.\n" + req
 		b.Handle(agentHandle, "send it", nil)
 		got := waitSent(t, sender, 2*(i+1))
-		if !strings.Contains(got[2*i+1], "Couldn't send a file") || !strings.Contains(got[2*i+1], "outside the session's folder") {
+		if !strings.Contains(got[2*i+1], "couldn't send a file") || !strings.Contains(got[2*i+1], "outside the session's folder") {
 			t.Fatalf("%s: sent %q", req, got)
 		}
 	}
@@ -399,12 +407,13 @@ func TestBridgeQueueAndStop(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	b.Handle(agentHandle, "next", nil)
-	if got := last(waitSent(t, sender, 1)); got != "[Claude Code · home] Busy with another task; yours is queued (1 ahead)." {
+	if got := last(waitSent(t, sender, 1)); got != "[Claude Code · home] ⏳ QUEUED · #2 “next” (1 ahead in home)" {
 		t.Fatalf("queue: %q", got)
 	}
 	b.Handle(agentHandle, "/stop", nil)
-	if got := last(waitSent(t, sender, 2)); got != "[Claude Code · home] Stopped the running task and dropped 1 queued." {
-		t.Fatalf("stop: %q", got)
+	got := strings.Join(waitSent(t, sender, 3), "\n")
+	if !strings.Contains(got, "[Claude Code · home] Dropped queued #2.") || !strings.Contains(got, "[Claude Code · home] ⏹ STOPPED · #1 “long one”\nStopped after") {
+		t.Fatalf("stop:\n%s", got)
 	}
 	time.Sleep(200 * time.Millisecond)
 	if n := len(claude.callList()); n != 1 {
@@ -413,8 +422,8 @@ func TestBridgeQueueAndStop(t *testing.T) {
 	sender.mu.Lock()
 	n := len(sender.texts)
 	sender.mu.Unlock()
-	if n != 2 {
-		t.Errorf("a stopped task replied: %q", sender.texts)
+	if n != 3 {
+		t.Errorf("unexpected messages: %q", sender.texts)
 	}
 }
 
@@ -432,6 +441,15 @@ func TestBridgeRateLimit(t *testing.T) {
 	sender.mu.Unlock()
 	if len(got) != 3 || !strings.Contains(strings.Join(got, "\n"), "Paused: more than 2 requests") {
 		t.Fatalf("sent %q", got)
+	}
+	// Over the limit, the commands that stop and inspect still work.
+	b.Handle(agentHandle, "/status", nil)
+	if got := last(waitSent(t, sender, 4)); !strings.Contains(got, "Over the limit of 2 requests an hour") || !strings.Contains(got, "home · background") {
+		t.Fatalf("status over the limit: %q", got)
+	}
+	b.Handle(agentHandle, "/stop", nil)
+	if got := last(waitSent(t, sender, 5)); !strings.Contains(got, "Nothing was running in home") {
+		t.Fatalf("stop over the limit: %q", got)
 	}
 }
 
@@ -539,8 +557,11 @@ func TestLiveSession(t *testing.T) {
 	}
 	params := ev["params"].(map[string]any)
 	meta := params["meta"].(map[string]any)
-	if params["content"] != "fix the tests" || meta["session"] != "app" || meta["from"] != "agent" || meta["file_path"] != "/att/log.txt" {
+	if params["content"] != "fix the tests" || meta["session"] != "app" || meta["from"] != "agent" || meta["file_path"] != "/att/log.txt" || meta["task"] != "1" {
 		t.Fatalf("params %v", params)
+	}
+	if got := last(waitSent(t, sender, 1)); !strings.HasPrefix(got, "[Claude Code · app] 📨 #1 “fix the tests” handed to the live session app") {
+		t.Fatalf("live ack: %q", got)
 	}
 
 	report := filepath.Join(proj, "report.html")
@@ -551,8 +572,8 @@ func TestLiveSession(t *testing.T) {
 	if r["result"].(map[string]any)["isError"] == true {
 		t.Fatalf("reply failed: %v", r)
 	}
-	got := waitSent(t, sender, 2)
-	if got[0] != agentHandle+"|[Claude Code · app] Fixed, 12 tests pass." || got[1] != agentHandle+"|file:"+realPath(t, report) {
+	got := waitSent(t, sender, 3)
+	if got[1] != agentHandle+"|[Claude Code · app] Fixed, 12 tests pass." || got[2] != agentHandle+"|file:"+realPath(t, report) {
 		t.Fatalf("sent %q", got)
 	}
 	if len(claude.callList()) != 0 {
@@ -561,14 +582,14 @@ func TestLiveSession(t *testing.T) {
 
 	// Closing it from iMessage detaches it; messages go home again.
 	b.Handle(agentHandle, "/close", nil)
-	if got := last(waitSent(t, sender, 3)); !strings.Contains(got, "Disconnected the live session app") {
+	if got := last(waitSent(t, sender, 4)); !strings.Contains(got, "Disconnected the live session app") {
 		t.Fatalf("close: %q", got)
 	}
 	if ev := c.next(); ev["params"].(map[string]any)["meta"].(map[string]any)["kind"] != "notice" {
 		t.Fatalf("no closing notice: %v", ev)
 	}
 	b.Handle(agentHandle, "anyone there?", nil)
-	if got := last(waitSent(t, sender, 4)); got != "[Claude Code · home] answer to anyone there?" {
+	if got := last(waitSent(t, sender, 5)); got != "[Claude Code · home] ✅ DONE · #2 “anyone there?”\nanswer to anyone there?" {
 		t.Fatalf("after close: %q", got)
 	}
 }
@@ -597,8 +618,8 @@ func TestBridgeEndToEnd(t *testing.T) {
 	got = withoutQueued(sender.texts)
 	sender.mu.Unlock()
 	want := []string{
-		agentHandle + "|[Claude Code · home] answer to first",
-		agentHandle + "|[Claude Code · home] answer to second",
+		agentHandle + "|[Claude Code · home] ✅ DONE · #1 “first”\nanswer to first",
+		agentHandle + "|[Claude Code · home] ✅ DONE · #2 “second”\nanswer to second",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("sent:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

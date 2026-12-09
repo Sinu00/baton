@@ -104,25 +104,39 @@ func cleanText(s string) *string {
 	return &s
 }
 
-// Incoming is one new message from the agent.
+// Incoming is one new message in a conversation with the agent: from the
+// agent, or typed by the Mac's owner (FromMe).
 type Incoming struct {
 	RowID    int64
-	Handle   string // which handle sent it
+	Handle   string // the agent's handle (for FromMe, the one it was sent to)
 	Text     *string
 	Reaction bool     // a tapback, not a message
 	Files    []string // attachments present on disk
+	Missing  int      // attachments that never finished downloading
+	FromMe   bool     // sent from the owner's Apple ID: typed by them, or sent by Baton itself
+	Replay   bool     // sent while Baton was off
+	Stale    bool     // sent while Baton was off, longer ago than Watcher.ReplayWindow
 }
 
-// Watcher reports new messages from the agent's handles, starting at the
-// newest message.ROWID that existed when it started: history is never read.
+// appleEpoch is where message.date counts from, in nanoseconds.
+var appleEpoch = time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// Watcher reports new messages in the conversations with the agent's handles.
+// It starts after Cursor, the last message handled before Baton stopped, so
+// requests sent while it was off are picked up; without one it starts at the
+// newest message and history is never read.
 type Watcher struct {
-	DB      ChatDB
-	Handles []string
-	MaxWait time.Duration    // how long to wait for an attachment to finish downloading (15 s)
-	Now     func() time.Time // for tests
+	DB           ChatDB
+	Handles      []string
+	MaxWait      time.Duration    // how long to wait for an attachment to finish downloading (15 s)
+	Cursor       int64            // resume after this message.ROWID (0: start at the newest)
+	ReplayWindow time.Duration    // messages sent while off are Stale when older than this (10 min)
+	Now          func() time.Time // for tests
+	OnAdvance    func(last int64) // after each batch is handed out, with the newest ROWID: to save it as the next Cursor
 
 	started    bool
 	last       int64
+	startMax   int64 // newest ROWID at start: rows up to it are replays
 	waitingRow int64
 	waitSince  time.Time
 }
@@ -134,7 +148,11 @@ func (w *Watcher) now() time.Time {
 	return time.Now()
 }
 
-// Start records MAX(message.ROWID) as the starting point.
+// Last is the newest message.ROWID reported so far.
+func (w *Watcher) Last() int64 { return w.last }
+
+// Start picks the starting point: Cursor when it is set and still in the
+// database, else MAX(message.ROWID).
 func (w *Watcher) Start() error {
 	db, err := w.DB.open()
 	if err != nil {
@@ -145,7 +163,10 @@ func (w *Watcher) Start() error {
 	if err := db.QueryRow("SELECT COALESCE(MAX(ROWID), 0) FROM message").Scan(&mx); err != nil {
 		return err
 	}
-	w.last, w.started = mx, true
+	w.last, w.startMax, w.started = mx, mx, true
+	if w.Cursor > 0 && w.Cursor <= mx {
+		w.last = w.Cursor
+	}
 	return nil
 }
 
@@ -155,17 +176,18 @@ type msgRow struct {
 	text   sql.NullString
 	body   []byte
 	assoc  int64
+	fromMe bool
+	date   int64
 }
 
-// Poll returns the agent's messages newer than the last one reported, oldest
-// first. A message whose attachment is still downloading holds back itself
-// and everything after it until the file exists or MaxWait passes.
+// Poll returns the messages newer than the last one reported, oldest first.
+// A message from the agent whose attachment is still downloading holds back
+// itself and everything after it until the file exists or MaxWait passes.
 func (w *Watcher) Poll() ([]Incoming, error) {
 	if !w.started {
 		if err := w.Start(); err != nil {
 			return nil, err
 		}
-		return nil, nil
 	}
 	if len(w.Handles) == 0 {
 		return nil, nil
@@ -183,12 +205,14 @@ func (w *Watcher) Poll() ([]Incoming, error) {
 	args = append(args, w.last)
 	// Only iMessage: an SMS (or RCS) from the same number has its own handle
 	// row, and an SMS sender is easy to spoof, so it must never count as the
-	// agent.
-	rows, err := db.Query(`SELECT m.ROWID, h.id, m.text, m.attributedBody, COALESCE(m.associated_message_type, 0)
+	// agent. Messages the owner sends in that conversation (is_from_me) are
+	// read too: approvals and the stop switch come from them.
+	rows, err := db.Query(`SELECT m.ROWID, h.id, m.text, m.attributedBody, COALESCE(m.associated_message_type, 0),
+			COALESCE(m.is_from_me, 0), COALESCE(m.date, 0)
 		FROM message m JOIN handle h ON h.ROWID = m.handle_id
 		WHERE h.id IN (?`+strings.Repeat(", ?", len(w.Handles)-1)+`)
 			AND h.service = 'iMessage' AND m.service = 'iMessage'
-			AND m.is_from_me = 0 AND m.ROWID > ?
+			AND m.ROWID > ?
 		ORDER BY m.ROWID`, args...)
 	if err != nil {
 		return nil, err
@@ -196,7 +220,7 @@ func (w *Watcher) Poll() ([]Incoming, error) {
 	var batch []msgRow
 	for rows.Next() {
 		var r msgRow
-		if err := rows.Scan(&r.rowid, &r.handle, &r.text, &r.body, &r.assoc); err != nil {
+		if err := rows.Scan(&r.rowid, &r.handle, &r.text, &r.body, &r.assoc, &r.fromMe, &r.date); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -207,9 +231,18 @@ func (w *Watcher) Poll() ([]Incoming, error) {
 		return nil, err
 	}
 
+	window := w.ReplayWindow
+	if window == 0 {
+		window = 10 * time.Minute
+	}
+	staleBefore := w.now().Add(-window).Sub(appleEpoch).Nanoseconds()
 	var out []Incoming
 	for _, r := range batch {
-		msg := Incoming{RowID: r.rowid, Handle: r.handle}
+		msg := Incoming{RowID: r.rowid, Handle: r.handle, FromMe: r.fromMe}
+		if r.rowid <= w.startMax {
+			msg.Replay = true
+			msg.Stale = r.date < staleBefore
+		}
 		text := r.text.String
 		if !r.text.Valid || text == "" {
 			text = decodeAttributedBody(r.body)
@@ -221,28 +254,29 @@ func (w *Watcher) Poll() ([]Incoming, error) {
 			w.last = r.rowid
 			continue
 		}
-		atts, err := attachments(db, r.rowid)
-		if err != nil {
-			return out, err
-		}
-		var present []string
-		missing := false
-		for _, p := range atts {
-			if _, err := os.Stat(p); err == nil {
-				present = append(present, p)
-			} else {
-				missing = true
+		if !r.fromMe && !msg.Stale {
+			atts, err := attachments(db, r.rowid)
+			if err != nil {
+				return out, err
+			}
+			missing := 0
+			for _, p := range atts {
+				if _, err := os.Stat(p); err == nil {
+					msg.Files = append(msg.Files, p)
+				} else {
+					missing++
+				}
+			}
+			if missing > 0 {
+				if w.waitingRow != r.rowid {
+					w.waitingRow, w.waitSince = r.rowid, w.now()
+				}
+				if w.now().Sub(w.waitSince) < w.MaxWait {
+					break // still downloading: try again next poll, keep order
+				}
+				msg.Missing = missing
 			}
 		}
-		if missing {
-			if w.waitingRow != r.rowid {
-				w.waitingRow, w.waitSince = r.rowid, w.now()
-			}
-			if w.now().Sub(w.waitSince) < w.MaxWait {
-				break // still downloading: try again next poll, keep order
-			}
-		}
-		msg.Files = present
 		msg.Text = cleanText(text)
 		out = append(out, msg)
 		w.last = r.rowid
@@ -294,6 +328,9 @@ func (w *Watcher) Run(ctx context.Context, interval time.Duration, emit func(con
 			if emit(ctx, m) != nil {
 				return
 			}
+		}
+		if len(batch) > 0 && w.OnAdvance != nil {
+			w.OnAdvance(w.last)
 		}
 		select {
 		case <-ctx.Done():

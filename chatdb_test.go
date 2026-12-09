@@ -165,17 +165,20 @@ func TestWatcherOnlyNewRows(t *testing.T) {
 	f.msg(f.agent, false, "Liked “hi”", nil, 2001)
 
 	got := poll(t, w)
-	if len(got) != 3 {
-		t.Fatalf("want 3 new messages, got %d", len(got))
+	if len(got) != 4 {
+		t.Fatalf("want 4 new messages, got %d", len(got))
 	}
-	if got[0].RowID != id || str(got[0].Text) != "new  reply" {
-		t.Errorf("first: rowid %d text %q", got[0].RowID, str(got[0].Text))
+	if !got[0].FromMe || str(got[0].Text) != "from me" {
+		t.Errorf("own message not marked: %+v", got[0])
 	}
-	if str(got[1].Text) != "decoded body" || got[1].Reaction {
-		t.Errorf("second: %+v", got[1])
+	if got[1].RowID != id || str(got[1].Text) != "new  reply" || got[1].FromMe || got[1].Replay {
+		t.Errorf("first: %+v text %q", got[1], str(got[1].Text))
 	}
-	if !got[2].Reaction {
-		t.Errorf("tapback not marked: %+v", got[2])
+	if str(got[2].Text) != "decoded body" || got[2].Reaction {
+		t.Errorf("second: %+v", got[2])
+	}
+	if !got[3].Reaction {
+		t.Errorf("tapback not marked: %+v", got[3])
 	}
 	if got := poll(t, w); len(got) != 0 {
 		t.Fatalf("repeated: %d", len(got))

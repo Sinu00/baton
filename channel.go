@@ -275,6 +275,9 @@ func (s *channelServer) deliver(f hubFrame) {
 	name := s.name
 	s.mu.Unlock()
 	meta := map[string]string{"session": name, "from": "agent"}
+	if f.Task > 0 {
+		meta["task"] = fmt.Sprintf("%d", f.Task)
+	}
 	content := f.Text
 	if f.Type != "request" {
 		meta = map[string]string{"session": name, "kind": "notice"}

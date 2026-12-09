@@ -34,7 +34,7 @@ Usage:
 Options for setup:
   --handle H               your agent's phone number or email, as Messages shows it (repeat for several)
   --name NAME              your agent's name, used in messages to Claude (default "your agent")
-  --dir PATH               the home session's folder (default: your home folder)
+  --dir PATH               the home session's folder, where relative /open paths start (default ~/repo, created if missing)
   --permission-mode MODE   Claude Code's permission mode (default bypassPermissions: full access, no prompts)
   --claude PATH            the claude binary (found automatically)
   --timeout MINUTES        stop a background task after this long (default 180)
@@ -239,7 +239,13 @@ func cmdSetup(args []string) int {
 	cfg.defaults()
 
 	fmt.Printf("Baton %s\n\n", version)
-	if info, err := os.Stat(cfg.Dir); err != nil || !info.IsDir() {
+	if info, err := os.Stat(cfg.Dir); os.IsNotExist(err) {
+		if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
+			fmt.Printf("✗ Couldn't create %s: %v\n", cfg.Dir, err)
+			return 1
+		}
+		fmt.Printf("✓ Created %s for the home session\n", tildePath(cfg.Dir))
+	} else if err != nil || !info.IsDir() {
 		fmt.Printf("✗ %s is not a folder\n", cfg.Dir)
 		return 1
 	}
@@ -277,7 +283,7 @@ func cmdSetup(args []string) int {
 	fmt.Println("✓ Baton can read Messages")
 	for _, h := range cfg.Handles {
 		if ok, err := (ChatDB{Path: chatDBPath()}).HasHandle(h); err == nil && !ok {
-			fmt.Printf("! No Messages conversation with %s on this Mac yet. Text it once from the Messages app.\n", h)
+			fmt.Printf("! No iMessage conversation with %s on this Mac yet (Baton ignores SMS). Text it once from the Messages app.\n", h)
 		}
 	}
 

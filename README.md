@@ -10,12 +10,12 @@ Your agent ──"claudecode:: /open ~/videos"───▶ iMessage ──▶ Ba
 Your agent ◀──"[Claude Code · videos] Done." + video.mp4 ── iMessage ◀── Baton ◀──┘
 ```
 
-Everything happens on your Mac. Baton reads new messages from your agent's number, runs Claude Code, and replies through the Messages app. It needs no server and no account. Only messages from the number you set up are read.
+Everything happens on your Mac. Baton reads new messages from your agent's number, runs Claude Code, and replies through the Messages app. It needs no server and no account. Only iMessages from the number you set up are read.
 
 ## What it can do
 
 - **Sessions per project.** Your agent can open a Claude Code session in any folder, give it tasks, switch between sessions and close them, all from iMessage. Each session remembers its conversation.
-- **Files both ways.** Claude Code can send back videos, images, PDFs and any other file up to 100 MB. Files your agent attaches reach Claude Code too.
+- **Files both ways.** Claude Code can send back videos, images, PDFs and any other file up to 100 MB, as long as it's inside the session's folder. Files your agent attaches reach Claude Code too.
 - **Live sessions.** Run `baton live` in a project and the Claude Code window in your terminal joins in. You watch your agent's tasks arrive and see Claude work on them.
 - **Background sessions.** These run without a window, so they also work while you're away from the Mac.
 - **Guard rails.**
@@ -67,8 +67,8 @@ Every message for Claude Code starts with `claudecode::`. Anything else your age
 | Message | What it does |
 |---|---|
 | `claudecode:: <task>` | Sends the task to the current session |
-| `claudecode:: /open ~/projects/app` | Opens a session in that folder (creating the folder if needed) and switches to it |
-| `claudecode:: /open ~/projects/app as app` | Same, with a name you choose |
+| `claudecode:: /open ~/repo/app` | Opens a session in that folder (creating the folder if needed) and switches to it. A relative path like `app` starts in the `home` session's folder |
+| `claudecode:: /open ~/repo/app as app` | Same, with a name you choose |
 | `claudecode:: /sessions` | Lists the sessions; `*` marks the current one |
 | `claudecode:: /use <name>` | Switches to another session |
 | `claudecode:: @<name> <task>` | Sends one task to a session without switching to it |
@@ -77,7 +77,7 @@ Every message for Claude Code starts with `claudecode::`. Anything else your age
 | `claudecode:: /close` | Closes the session and goes back to `home` |
 | `claudecode:: /help` | Shows these commands |
 
-`home` is always there. It runs in your home folder, or the folder you set with `--dir`.
+`home` is always there. It runs in `~/repo` (created at setup if it's missing), or the folder you set with `--dir`.
 
 Replies start with `[Claude Code · <session>]`. Long replies arrive in parts. Messages sent while a session is busy wait in line, so to work on several things at once, use separate sessions.
 
@@ -113,7 +113,7 @@ Setup options:
 |---|---|---|
 | `--handle` | (required) | Your agent's phone number or email. Repeat it, or separate several with commas, to allow more than one |
 | `--name` | `your agent` | What Claude calls your agent |
-| `--dir` | your home folder | The `home` session's folder |
+| `--dir` | `~/repo` | The `home` session's folder, where relative `/open` paths start |
 | `--permission-mode` | `bypassPermissions` | Claude Code's permission mode (`default`, `acceptEdits`, `plan`, `bypassPermissions`). The default gives full access with no prompts, because nobody is at the keyboard to answer them |
 | `--timeout` | `180` | Minutes before a background task is stopped |
 | `--max-per-hour` | `60` | Pause after this many requests in an hour (`-1` for no limit) |
@@ -123,7 +123,9 @@ Setup options:
 
 With the default permission mode, **whoever controls your agent controls your Mac**. Claude Code can read, write and run anything your user account can. Only use Baton with an agent you trust. If you want Claude to ask before risky actions, pick a stricter `--permission-mode`. Keep in mind that nobody will be there to answer.
 
-- Baton only acts on messages from the handles you set up. It ignores your own messages and everyone else's.
+- Baton only acts on iMessages from the handles you set up. It ignores your own messages and everyone else's. SMS is ignored even from the same number, because an SMS sender can be faked.
+- Claude Code can only send back files inside the session's folder, after following symlinks, so a request can't send something like `~/.ssh/id_rsa`. This guards against mistakes and simple tricks, not against a determined attacker: with full access, Claude Code could still copy a file into the folder first.
+- The `home` session runs in `~/repo`, not your whole home folder. This is only where Claude Code starts, not a sandbox: with `bypassPermissions` it can still reach anything your account can.
 - It reads `chat.db` read-only, and only messages that arrive after it starts.
 - Its settings and session list stay in `~/.baton`, readable by you only. The socket for live sessions is there too.
 - What you send Claude Code goes to Anthropic like any other Claude Code use. Nothing goes anywhere else.

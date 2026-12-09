@@ -65,7 +65,8 @@ CREATE TABLE message (
 	handle_id INTEGER DEFAULT 0,
 	is_from_me INTEGER DEFAULT 0,
 	date INTEGER DEFAULT 0,
-	associated_message_type INTEGER DEFAULT 0
+	associated_message_type INTEGER DEFAULT 0,
+	service TEXT DEFAULT 'iMessage'
 );
 CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT, mime_type TEXT);
 CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
@@ -181,6 +182,24 @@ func TestWatcherOnlyNewRows(t *testing.T) {
 	}
 }
 
+// An SMS from the agent's number has its own handle row (same id, service
+// "SMS"). SMS senders can be spoofed, so those messages must never come
+// through, even with the prefix.
+func TestWatcherIgnoresSMS(t *testing.T) {
+	f := newFixture(t)
+	sms := f.exec("INSERT INTO handle (id, service) VALUES (?, 'SMS')", agentHandle)
+	w := f.watcher()
+	f.msg(sms, false, "claudecode:: spoofed over SMS", nil, 0)
+	smsOnIMessageHandle := f.msg(f.agent, false, "claudecode:: odd row", nil, 0)
+	f.exec("UPDATE message SET service = 'SMS' WHERE ROWID = ?", smsOnIMessageHandle)
+	real := f.msg(f.agent, false, "claudecode:: real", nil, 0)
+
+	got := poll(t, w)
+	if len(got) != 1 || got[0].RowID != real {
+		t.Fatalf("want only the iMessage, got %+v", got)
+	}
+}
+
 func TestWatcherWaitsForAttachment(t *testing.T) {
 	f := newFixture(t)
 	t.Setenv("HOME", f.dir)
@@ -223,5 +242,9 @@ func TestHasHandle(t *testing.T) {
 	}
 	if ok, _ := f.chatDB.HasHandle("+15550000000"); ok {
 		t.Error("unknown handle found")
+	}
+	f.exec("INSERT INTO handle (id, service) VALUES ('+15551112222', 'SMS')")
+	if ok, _ := f.chatDB.HasHandle("+15551112222"); ok {
+		t.Error("an SMS-only conversation counted")
 	}
 }

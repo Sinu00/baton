@@ -42,8 +42,9 @@ func (c ChatDB) Readable() error {
 	return db.Close()
 }
 
-// HasHandle reports whether there is a conversation with handle on this Mac.
-// It looks up that one handle and reads nothing else.
+// HasHandle reports whether there is an iMessage conversation with handle on
+// this Mac (Baton ignores SMS). It looks up that one handle and reads nothing
+// else.
 func (c ChatDB) HasHandle(handle string) (bool, error) {
 	db, err := c.open()
 	if err != nil {
@@ -51,7 +52,7 @@ func (c ChatDB) HasHandle(handle string) (bool, error) {
 	}
 	defer db.Close()
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM handle WHERE id = ?", handle).Scan(&n); err != nil {
+	if err := db.QueryRow("SELECT COUNT(*) FROM handle WHERE id = ? AND service = 'iMessage'", handle).Scan(&n); err != nil {
 		return false, err
 	}
 	return n > 0, nil
@@ -180,9 +181,14 @@ func (w *Watcher) Poll() ([]Incoming, error) {
 		args = append(args, h)
 	}
 	args = append(args, w.last)
+	// Only iMessage: an SMS (or RCS) from the same number has its own handle
+	// row, and an SMS sender is easy to spoof, so it must never count as the
+	// agent.
 	rows, err := db.Query(`SELECT m.ROWID, h.id, m.text, m.attributedBody, COALESCE(m.associated_message_type, 0)
 		FROM message m JOIN handle h ON h.ROWID = m.handle_id
-		WHERE h.id IN (?`+strings.Repeat(", ?", len(w.Handles)-1)+`) AND m.is_from_me = 0 AND m.ROWID > ?
+		WHERE h.id IN (?`+strings.Repeat(", ?", len(w.Handles)-1)+`)
+			AND h.service = 'iMessage' AND m.service = 'iMessage'
+			AND m.is_from_me = 0 AND m.ROWID > ?
 		ORDER BY m.ROWID`, args...)
 	if err != nil {
 		return nil, err

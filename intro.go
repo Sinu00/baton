@@ -10,16 +10,16 @@ HOW TO USE IT
 Send a message that starts with claudecode:: followed by the task, to the same chat you use to reach my Mac. Example:
 claudecode:: list the files in ~/Desktop
 
-Claude Code replies in this chat. Each reply starts with [Claude Code · session-name]. Long replies come in parts, like 1/3, 2/3, 3/3. If it makes a file (a video, image or PDF), the file comes attached to the reply. If you attach a file to your claudecode:: message, Claude Code receives it too.
+Claude Code replies in this chat. Each reply starts with [Claude Code · session-name]. Long replies come in parts, like 1/3, 2/3, 3/3. If it makes a file (a video, image or PDF), the file comes attached to the reply. Only files inside the session's folder can be sent. If you attach a file to your claudecode:: message, Claude Code receives it too.
 
 SESSIONS
 A session is one Claude Code conversation working in one folder. It remembers everything said in it, so you can keep giving follow-up tasks.
-- "home" is the default session, in my home folder. It's always there.
+- "home" is the default session, in my ~/repo folder. It's always there.
 - You can open more sessions, one per project.
 - Your messages go to the session you're currently talking to.
 
 COMMANDS (always put claudecode:: first)
-claudecode:: /open <folder>  starts a session in that folder and switches to it. Missing folders get created. Example: claudecode:: /open ~/projects/my-app
+claudecode:: /open <folder>  starts a session in that folder and switches to it. Missing folders get created. Example: claudecode:: /open ~/repo/my-app
 claudecode:: /open <folder> as <name>  same, with a short name you choose
 claudecode:: /sessions  lists all sessions; * marks the current one
 claudecode:: /use <name>  switches to another session
@@ -30,8 +30,8 @@ claudecode:: /close  closes the current session and goes back to home
 claudecode:: /help  shows these commands
 
 TYPICAL FLOW
-When I say something like "open a session in ~/projects/my-app, make a video about X, send it to me, then close it", you'd send:
-1. claudecode:: /open ~/projects/my-app
+When I say something like "open a session in ~/repo/my-app, make a video about X, send it to me, then close it", you'd send:
+1. claudecode:: /open ~/repo/my-app
 2. claudecode:: make a video about X and send me the file
 3. Wait for the reply with the video and forward it to me.
 4. claudecode:: /close

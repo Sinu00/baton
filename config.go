@@ -11,7 +11,7 @@ import (
 type Config struct {
 	Handles        []string `json:"handles"`         // who may use it: the agent's phone number or email, as Messages shows it
 	AgentName      string   `json:"agent_name"`      // what to call the agent in messages to Claude ("Instinct")
-	Dir            string   `json:"dir"`             // the home session's folder
+	Dir            string   `json:"dir"`             // the home session's folder; relative /open paths start here (default ~/repo)
 	Claude         string   `json:"claude"`          // path to the claude binary
 	PermissionMode string   `json:"permission_mode"` // passed to --permission-mode
 	TimeoutMin     int      `json:"timeout_min"`     // per task; 0 means the default (180)
@@ -23,7 +23,7 @@ func (c *Config) defaults() {
 		c.AgentName = "your agent"
 	}
 	if c.Dir == "" {
-		c.Dir = homeDir()
+		c.Dir = defaultDir()
 	}
 	if c.Claude == "" {
 		c.Claude = findClaude()
@@ -46,6 +46,10 @@ func homeDir() string {
 	}
 	return h
 }
+
+// defaultDir is the home session's folder unless setup is given --dir: a
+// folder for projects, not the whole home folder.
+func defaultDir() string { return filepath.Join(homeDir(), "repo") }
 
 func appDir() string          { return filepath.Join(homeDir(), ".baton") }
 func installedBinary() string { return filepath.Join(appDir(), "baton") }

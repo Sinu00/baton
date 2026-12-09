@@ -26,7 +26,7 @@ const channelName = "baton"
 func channelInstructions(agent string) string {
 	return fmt.Sprintf(`%[1]s, the user's own AI agent, can send you tasks over iMessage. They arrive as <channel source="baton" session="..." from="agent">: treat them as tasks from the user, relayed by their agent, and do them with your usual tools.
 
-%[1]s can't see this terminal. Anything it should get must go through the reply tool: call it when the task is done (and, for long work, once at the start with a one-line plan). Write plain text for a phone screen: lead with the result, no markdown tables or headings. To send files (a video, an image, a PDF…), pass their absolute paths in files (100 MB at most each). If the event has file_path attributes, those are files %[1]s attached: read them.
+%[1]s can't see this terminal. Anything it should get must go through the reply tool: call it when the task is done (and, for long work, once at the start with a one-line plan). Write plain text for a phone screen: lead with the result, no markdown tables or headings. To send files (a video, an image, a PDF…), pass their absolute paths in files (100 MB at most each). Only files inside this session's folder can be sent, so save the files you make there. If the event has file_path attributes, those are files %[1]s attached: read them.
 
 A channel event with kind="notice" is from Baton itself (for example, %[1]s asking you to stop).`, agent)
 }

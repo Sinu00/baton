@@ -53,7 +53,7 @@ func systemPrompt(agent string) string {
 	return fmt.Sprintf(`You are running on the user's Mac, reached over iMessage. The messages come from %[1]s, the user's own AI agent, which uses you as a tool on the user's behalf: treat them as tasks from the user, relayed by their agent. Your final answer is sent back to %[1]s as an iMessage, so write plain text (no markdown tables or headings), lead with the answer, and keep it short unless detail was asked for. There is no one at the keyboard: don't ask for confirmation, finish the task or say exactly what is blocking it.
 
 To send files back (a video, an image, a PDF…), put one line per file in your final answer, exactly: SEND_FILE: /absolute/path/to/file
-Those lines are removed from the text and the files are attached (100 MB at most each). Files %[1]s attached are listed at the end of its message.`, agent)
+Those lines are removed from the text and the files are attached (100 MB at most each). Only files inside your working folder can be sent, so save the files you make there. Files %[1]s attached are listed at the end of its message.`, agent)
 }
 
 // sendFileLine is how a background session asks for a file to be sent.
@@ -458,7 +458,7 @@ func (b *Bridge) worker(ctx context.Context, s *session) {
 			if text == "" && len(files) == 0 {
 				text = "Done (no text reply)."
 			}
-			if err := b.send(s.Name, text, files); err != nil {
+			if err := b.send(s.Name, dir, text, files); err != nil {
 				b.say(s.Name, "Couldn't send a file: "+err.Error())
 			}
 		}
@@ -609,8 +609,9 @@ func tildePath(p string) string {
 	return p
 }
 
-// resolveDir reads a folder the agent named: ~/x, /abs, or relative to home.
-func resolveDir(p string) string {
+// resolveDir reads a folder the agent named: ~/x, /abs, or relative to base
+// (the home session's folder).
+func resolveDir(p, base string) string {
 	p = strings.Trim(strings.TrimSpace(p), "`'\"")
 	switch {
 	case p == "":
@@ -618,7 +619,7 @@ func resolveDir(p string) string {
 	case strings.HasPrefix(p, "~"):
 		p = expandHome(p)
 	case !filepath.IsAbs(p):
-		p = filepath.Join(homeDir(), p)
+		p = filepath.Join(base, p)
 	}
 	return filepath.Clean(p)
 }
@@ -628,7 +629,7 @@ func (b *Bridge) open(arg string) {
 	if i := strings.LastIndex(strings.ToLower(arg), " as "); i >= 0 {
 		folder, name = arg[:i], strings.TrimSpace(arg[i+4:])
 	}
-	dir := resolveDir(folder)
+	dir := resolveDir(folder, b.Config.Dir)
 	if dir == "" {
 		b.say("", "Which folder? For example: claudecode:: /open ~/repo/my-project")
 		return
@@ -724,14 +725,15 @@ func label(name string, i, n int) string {
 
 // say sends a short note from Baton.
 func (b *Bridge) say(name, text string) {
-	if err := b.send(name, text, nil); err != nil {
+	if err := b.send(name, "", text, nil); err != nil {
 		b.logf("send failed: %v", err)
 	}
 }
 
-// send texts a reply to the agent (in parts when long), then the files. The
-// first file that can't be sent is reported as the error.
-func (b *Bridge) send(name, text string, files []string) error {
+// send texts a reply to the agent (in parts when long), then the files. Only
+// files inside dir, the session's folder, are sent. The first file that can't
+// be sent is reported as the error.
+func (b *Bridge) send(name, dir, text string, files []string) error {
 	ctx := b.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -751,7 +753,11 @@ func (b *Bridge) send(name, text string, files []string) error {
 	}
 	var firstErr error
 	for _, f := range files {
-		if err := b.Sender.SendFile(ctx, handle, f); err != nil {
+		path, err := sendableFile(dir, f)
+		if err == nil {
+			err = b.Sender.SendFile(ctx, handle, path)
+		}
+		if err != nil {
 			b.logf("file %s: %v", filepath.Base(f), err)
 			if firstErr == nil {
 				firstErr = fmt.Errorf("%s: %v", filepath.Base(f), err)
@@ -759,6 +765,33 @@ func (b *Bridge) send(name, text string, files []string) error {
 		}
 	}
 	return firstErr
+}
+
+// sendableFile resolves path (relative paths start in dir) and returns it
+// only if the file really sits inside dir: symlinks are followed first, so a
+// link in the folder can't point Baton at a file outside it. It keeps files
+// like ~/.ssh keys from being sent by mistake or by a tricked request; it is
+// not a sandbox (Claude Code can still copy a file into the folder).
+func sendableFile(dir, path string) (string, error) {
+	if dir == "" {
+		return "", fmt.Errorf("%s: no session folder to send files from", filepath.Base(path))
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(root, real)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("%s is outside the session's folder (%s); only files inside it can be sent", tildePath(path), tildePath(dir))
+	}
+	return real, nil
 }
 
 // splitMessage cuts text into parts of at most n runes, at a paragraph or line
@@ -885,7 +918,7 @@ func (b *Bridge) serveLive(c net.Conn) {
 		if json.Unmarshal(sc.Bytes(), &f) != nil || f.Type != "reply" {
 			continue
 		}
-		err := b.send(s.Name, f.Text, f.Files)
+		err := b.send(s.Name, s.Dir, f.Text, f.Files)
 		res := hubFrame{Type: "result", ID: f.ID, OK: err == nil}
 		if err != nil {
 			res.Error = err.Error()

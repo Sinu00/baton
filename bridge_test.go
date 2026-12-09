@@ -288,16 +288,105 @@ func TestBridgeSessions(t *testing.T) {
 }
 
 func TestBridgeSendsFiles(t *testing.T) {
-	claude := &fakeClaude{reply: func(runCall) string { return "Here it is.\nSEND_FILE: /tmp/video.mp4" }}
-	b, sender, _ := newTestBridge(t, claude)
+	var video string
+	claude := &fakeClaude{reply: func(runCall) string { return "Here it is.\nSEND_FILE: " + video }}
+	b, sender, home := newTestBridge(t, claude)
+	video = filepath.Join(home, "out", "video.mp4")
+	os.MkdirAll(filepath.Dir(video), 0o755)
+	os.WriteFile(video, []byte("mp4"), 0o644)
 	startNoWatch(t, b)
 	b.Handle(agentHandle, "render", []string{"/att/photo.jpg"})
 	got := waitSent(t, sender, 2)
-	if got[0] != agentHandle+"|[Claude Code · home] Here it is." || got[1] != agentHandle+"|file:/tmp/video.mp4" {
+	if got[0] != agentHandle+"|[Claude Code · home] Here it is." || got[1] != agentHandle+"|file:"+realPath(t, video) {
 		t.Fatalf("sent %q", got)
 	}
 	if p := claude.callList()[0].prompt; p != "render\n\n(Instinct attached: /att/photo.jpg)" {
 		t.Errorf("prompt %q", p)
+	}
+}
+
+// realPath is p with symlinks resolved (on macOS the temp folder is under a
+// /var → /private/var link).
+func realPath(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// Only files inside the session's folder go out: not a file elsewhere, not
+// one reached through a symlink or "..", even when Claude asks for it.
+func TestBridgeRefusesFilesOutsideSession(t *testing.T) {
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "id_rsa")
+	os.WriteFile(secret, []byte("key"), 0o600)
+	var reply string
+	claude := &fakeClaude{reply: func(runCall) string { return reply }}
+	b, sender, home := newTestBridge(t, claude)
+	os.Symlink(secret, filepath.Join(home, "innocent.txt"))
+	startNoWatch(t, b)
+
+	for i, req := range []string{
+		"SEND_FILE: " + secret,
+		"SEND_FILE: " + filepath.Join(home, "innocent.txt"),
+		"SEND_FILE: " + filepath.Join(home, "..", filepath.Base(outside), "id_rsa"),
+	} {
+		reply = "Done.\n" + req
+		b.Handle(agentHandle, "send it", nil)
+		got := waitSent(t, sender, 2*(i+1))
+		if !strings.Contains(got[2*i+1], "Couldn't send a file") || !strings.Contains(got[2*i+1], "outside the session's folder") {
+			t.Fatalf("%s: sent %q", req, got)
+		}
+	}
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	for _, m := range sender.texts {
+		if strings.Contains(m, "|file:") {
+			t.Fatalf("a file outside the folder was sent: %q", m)
+		}
+	}
+}
+
+func TestSendableFile(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
+	os.WriteFile(filepath.Join(dir, "sub", "a.png"), []byte("x"), 0o644)
+	for _, p := range []string{filepath.Join(dir, "sub", "a.png"), "sub/a.png"} {
+		if got, err := sendableFile(dir, p); err != nil || got != realPath(t, filepath.Join(dir, "sub", "a.png")) {
+			t.Errorf("%s: %q %v", p, got, err)
+		}
+	}
+	if _, err := sendableFile(dir, filepath.Join(dir, "missing.png")); err == nil {
+		t.Error("missing file accepted")
+	}
+	if _, err := sendableFile("", filepath.Join(dir, "sub", "a.png")); err == nil {
+		t.Error("no session folder, file accepted")
+	}
+}
+
+func TestResolveDir(t *testing.T) {
+	t.Setenv("HOME", "/Users/me")
+	base := "/Users/me/repo"
+	for in, want := range map[string]string{
+		"my-app":         "/Users/me/repo/my-app",
+		"~/projects/app": "/Users/me/projects/app",
+		"/opt/x/":        "/opt/x",
+		"":               "",
+	} {
+		if got := resolveDir(in, base); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDefaultDirIsRepo(t *testing.T) {
+	t.Setenv("HOME", "/Users/me")
+	var c Config
+	c.defaults()
+	if c.Dir != "/Users/me/repo" {
+		t.Errorf("default dir %q", c.Dir)
 	}
 }
 
@@ -454,14 +543,16 @@ func TestLiveSession(t *testing.T) {
 		t.Fatalf("params %v", params)
 	}
 
+	report := filepath.Join(proj, "report.html")
+	os.WriteFile(report, []byte("<p>ok</p>"), 0o644)
 	c.send(map[string]any{"id": 3, "method": "tools/call", "params": map[string]any{
-		"name": "reply", "arguments": map[string]any{"text": "Fixed, 12 tests pass.", "files": []string{"/tmp/report.html"}}}})
+		"name": "reply", "arguments": map[string]any{"text": "Fixed, 12 tests pass.", "files": []string{report}}}})
 	r := c.next()
 	if r["result"].(map[string]any)["isError"] == true {
 		t.Fatalf("reply failed: %v", r)
 	}
 	got := waitSent(t, sender, 2)
-	if got[0] != agentHandle+"|[Claude Code · app] Fixed, 12 tests pass." || got[1] != agentHandle+"|file:/tmp/report.html" {
+	if got[0] != agentHandle+"|[Claude Code · app] Fixed, 12 tests pass." || got[1] != agentHandle+"|file:"+realPath(t, report) {
 		t.Fatalf("sent %q", got)
 	}
 	if len(claude.callList()) != 0 {

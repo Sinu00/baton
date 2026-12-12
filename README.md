@@ -11,7 +11,7 @@ and hand the finished work back in the same chat.
 
 ![macOS](https://img.shields.io/badge/macOS-only-120c08) ![iMessage](https://img.shields.io/badge/works%20over-iMessage-0a84ff) ![License: MIT](https://img.shields.io/badge/license-MIT-ff6a13)
 
-[Quick start](#quick-start) · [How it works](#how-it-works) · [What you get](#what-you-get) · [Commands](#how-your-agent-uses-it) · [Security](#security)
+[Website](https://baton.craftit.here) · [Quick start](#quick-start) · [How it works](#how-it-works) · [What you get](#what-you-get) · [Commands](#how-your-agent-uses-it) · [Security](#security)
 
 </div>
 

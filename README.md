@@ -120,7 +120,7 @@ Your agent sends an iMessage that starts with `claudecode::`. Baton, a small bac
 | **Live sessions** | Run `baton live` in a project and watch your agent's tasks arrive in a Claude Code window you can type in. |
 | **Clear answers** | Every task gets a number (`#12`) and ends with `✅ DONE`, `❌ FAILED`, `❓ NEEDS INPUT`, `⏹ STOPPED` or `⏱ TIMED OUT`. When Claude needs a decision, it asks instead of guessing. |
 | **Live progress** | A `⏳ WORKING` update about once a minute says what Claude is doing. `/status` and `/queue` show where things are at any time. |
-| **Your approval for risky actions** | Deleting, force-pushing, touching secrets, publishing and similar actions wait until *you* text `approve <code>` from your own phone. Your agent can't approve. |
+| **Your approval for risky actions** | Writing outside the session's folder asks once per folder; force-pushing, `sudo`, secrets, publishing and similar actions always wait until *you* text `approve <code>` from your own phone. Your agent can't approve. |
 | **A stop switch only you can use** | Text `baton stop` in the chat and everything stops until you text `baton start`. |
 | **Survives restarts** | Requests sent while Baton was off are picked up when it starts again (if they're less than 10 minutes old). Interrupted tasks are reported, not lost silently. |
 | **Guard rails** | One chat only. One task at a time per session. A task stops after 3 hours. Baton pauses after 60 requests in an hour, so a runaway loop can't keep going. |
@@ -138,21 +138,23 @@ Every message for Claude Code starts with `claudecode::`. Anything else your age
 | `claudecode:: /sessions` | Lists the sessions; `*` marks the current one |
 | `claudecode:: /use <name>` | Switches to another session |
 | `claudecode:: @<name> <task>` | Sends one task to a session without switching to it |
+| `claudecode:: @~/repo/app <task>` | Sends one task to the session in that folder, and opens one there if there's none (quote a folder with spaces: `@"~/My App" <task>`) |
 | `claudecode:: /status [name]` | What a session is doing: its task, progress, queue and last 3 actions |
 | `claudecode:: /queue` | Every running and queued task, by number |
 | `claudecode:: /cancel #12` | Cancels task 12, or stops it if it's running |
 | `claudecode:: /stop` | Stops the running task and drops any queued ones |
 | `claudecode:: /new` | Wipes the current session's memory and starts it fresh |
 | `claudecode:: /close` | Closes the session and goes back to `home` |
+| `claudecode:: /kill <name>` | Ends that session now: stops its task and everything it started, drops its queue, refuses its pending approvals and closes it |
 | `claudecode:: /help` | Shows these commands |
 
 `home` is always there. It runs in `~/repo` (created at setup if it's missing), or the folder you set with `--dir`.
 
-Replies start with `[Claude Code · <session>]`. The final answer to a task starts with its tag and number, like `✅ DONE · #12 “make the video…”`. Long replies arrive in parts. Messages sent while a session is busy wait in line (`⏳ QUEUED · #13`), so to work on several things at once, use separate sessions.
+Replies start with `[Claude Code · <session>]`. The final answer to a task starts with its tag and number, like `✅ DONE · #12 “make the video…”`. Long replies arrive in parts. A message sent while a session is busy is either queued, with a reply giving its place in line and what's running (`⏳ QUEUED · #13 … number 2 in line`), or refused out loud (`⛔ NOT RUN`, when the queue is full, Baton is paused or the hourly limit is hit). The running task doesn't see queued messages, so to work on several things at once, use separate sessions.
 
 ## Approvals and the stop switch
 
-Baton runs Claude Code with a hook in front of every action. Ordinary work goes straight through. When an action looks risky, Baton texts the chat:
+Baton runs Claude Code with a hook in front of every action. Ordinary work goes straight through. What needs approval is decided by what the action does: Baton reads each shell command (the program, its subcommand, its arguments and the paths they point to, from the folder it runs in), so text in quotes, here-documents or `node -e` code never trips it. When an action needs approval, Baton texts the chat:
 
 ```
 🔐 APPROVAL NEEDED · #12 · Claude Code wants to run: rm -rf ~/Documents/old
@@ -163,14 +165,20 @@ To refuse: deny 4821
 
 Only a message *you* send counts, because Baton reads it from your side of the conversation. Your agent can see the code but can't approve. With no answer in 20 minutes, the action is refused. Claude is told not to look for a way around a refusal: it finishes what it can and says what was blocked.
 
-What asks first: deleting outside the session's folder (or a whole folder inside it, other than things like `node_modules` and `dist`), writing or moving files outside it, `git push --force`, `git reset --hard`, `git clean`, deleting branches, `sudo`, reading or changing secrets (`~/.ssh`, `~/.aws`, the keychain, Messages, `~/.baton`), AppleScript, `curl … | sh`, uploads, `ssh`, publishing packages, system settings, scheduled jobs, and connector (MCP) tools that aren't read-only. Opening a session outside the `home` folder asks too.
+- Reading, anywhere: never asks (except private data, below).
+- Writing inside the session's folder, or in temporary folders: never asks.
+- The first write to a folder outside it asks once. Approving lets that session write anywhere in that folder (or the git repository it's in) until the session is closed or killed. A broad folder, like your home folder itself, is never granted whole: only the one file.
+- Always asks, every time, whatever was approved before: `rm -rf` outside the project (or of the project itself), `git push --force`, `sudo`, anything under `~/.ssh` or another credentials store or file (`~/.aws`, `~/.gnupg`, `id_rsa`, `.netrc`, `credentials.json`, the keychain, Messages, `~/.baton`…), `curl` or `wget` piped to a shell, publishing packages, and anything that spends money or sends data out (uploads and POSTs to other machines, `ssh`, `scp`, AppleScript, connector tools that aren't read-only), along with system settings, background services and scheduled jobs.
+
+Opening a session outside the `home` folder asks too.
 
 Texting these in the chat with your agent, from your own phone or Mac:
 
 | Message | What it does |
 |---|---|
 | `approve 4821` / `deny 4821` | Answers an approval |
-| `baton stop` | Stops every task, drops every queue, refuses pending approvals and pauses Baton. It stays paused after a restart |
+| `baton stop` | Stops every task, drops every queue, refuses pending approvals, forgets folder grants and pauses Baton. It stays paused after a restart |
+| `baton kill <name>` | Ends one session now, like `/kill` |
 | `baton start` | Resumes |
 | `baton status` | Shows what's going on |
 

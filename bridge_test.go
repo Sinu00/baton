@@ -407,11 +407,15 @@ func TestBridgeQueueAndStop(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	b.Handle(agentHandle, "next", nil)
-	if got := last(waitSent(t, sender, 1)); got != "[Claude Code · home] ⏳ QUEUED · #2 “next” (1 ahead in home)" {
-		t.Fatalf("queue: %q", got)
+	got := last(waitSent(t, sender, 1))
+	for _, want := range []string{"[Claude Code · home] ⏳ QUEUED · #2 “next” · number 1 in line in home.", "Running now: #1 “long one”, for ",
+		"#2 starts after that finishes; #1 doesn't see it while it works.", "/cancel #2 drops it; /stop home stops everything in home."} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("queue ack lacks %q: %q", want, got)
+		}
 	}
 	b.Handle(agentHandle, "/stop", nil)
-	got := strings.Join(waitSent(t, sender, 3), "\n")
+	got = strings.Join(waitSent(t, sender, 3), "\n")
 	if !strings.Contains(got, "[Claude Code · home] Dropped queued #2.") || !strings.Contains(got, "[Claude Code · home] ⏹ STOPPED · #1 “long one”\nStopped after") {
 		t.Fatalf("stop:\n%s", got)
 	}
@@ -434,21 +438,23 @@ func TestBridgeRateLimit(t *testing.T) {
 	for _, m := range []string{"one", "two", "three", "four"} {
 		b.Handle(agentHandle, m, nil)
 	}
-	waitSent(t, sender, 3)
+	waitSent(t, sender, 4)
 	time.Sleep(200 * time.Millisecond)
 	sender.mu.Lock()
-	got := withoutQueued(sender.texts)
+	got := strings.Join(withoutQueued(sender.texts), "\n")
+	n := len(sender.texts)
 	sender.mu.Unlock()
-	if len(got) != 3 || !strings.Contains(strings.Join(got, "\n"), "Paused: more than 2 requests") {
+	// Every refused request is answered, not only the first.
+	if !strings.Contains(got, "⛔ NOT RUN · “three”: Paused, more than 2 requests") || !strings.Contains(got, "⛔ NOT RUN · “four”: Paused, more than 2 requests") {
 		t.Fatalf("sent %q", got)
 	}
 	// Over the limit, the commands that stop and inspect still work.
 	b.Handle(agentHandle, "/status", nil)
-	if got := last(waitSent(t, sender, 4)); !strings.Contains(got, "Over the limit of 2 requests an hour") || !strings.Contains(got, "home · background") {
+	if got := last(waitSent(t, sender, n+1)); !strings.Contains(got, "Over the limit of 2 requests an hour") || !strings.Contains(got, "home · background") {
 		t.Fatalf("status over the limit: %q", got)
 	}
 	b.Handle(agentHandle, "/stop", nil)
-	if got := last(waitSent(t, sender, 5)); !strings.Contains(got, "Nothing was running in home") {
+	if got := last(waitSent(t, sender, n+2)); !strings.Contains(got, "Nothing was running in home") {
 		t.Fatalf("stop over the limit: %q", got)
 	}
 }

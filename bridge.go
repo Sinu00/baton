@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // requestPrefix matches "claudecode::", case-insensitive, also written
@@ -59,7 +60,7 @@ End your final answer with exactly one line: STATUS: done, STATUS: failed or STA
 
 On tasks that take more than a minute, before each main step write one short line on its own: PROGRESS: <what you're doing now>, for example PROGRESS: step 2 of 4, running the build. Those lines are sent to %[1]s as live updates.
 
-Some actions need the Mac owner's approval (deleting outside your working folder, force-pushing, touching secrets, writing outside your working folder, publishing, connectors that change things). The tool call waits while Baton asks them. If one is refused, don't try another way around it: finish what you can and say what was blocked.
+Some actions need the Mac owner's approval. Reading anywhere and writing inside your working folder never do. The first write to a folder outside it asks once, and once approved, that folder stays open to this session. A few always ask: rm -rf outside your folder, git push --force, sudo, ~/.ssh and other credentials, curl or wget piped to a shell, publishing packages, and anything that spends money or sends data out. The tool call waits while Baton asks them. If one is refused, don't try another way around it: finish what you can and say what was blocked.
 
 To send files back (a video, an image, a PDF…), put one line per file in your final answer, exactly: SEND_FILE: /absolute/path/to/file
 Those lines are removed from the text and the files are attached (100 MB at most each). Only files inside your working folder can be sent, so save the files you make there. Files %[1]s attached are listed at the end of its message.`, agent)
@@ -228,12 +229,12 @@ type Bridge struct {
 	recent      []time.Time
 	paused      bool // over the hourly limit
 	ownerPaused bool // stopped by the owner
-	pausedTold  time.Time
 	nextTask    int
 	approvals   map[string]*approval
-	lost        []*job   // unfinished when Baton last stopped
-	missed      []string // requests sent while off, too long ago to run
-	picked      int      // requests sent while off, picked up
+	grants      map[string][]string // by session: folders outside its own the owner let it write to
+	lost        []*job              // unfinished when Baton last stopped
+	missed      []string            // requests sent while off, too long ago to run
+	picked      int                 // requests sent while off, picked up
 	missedTimer *time.Timer
 }
 
@@ -575,7 +576,7 @@ func (b *Bridge) handle() string {
 // controlCommands work even over the hourly limit or while paused: they are
 // how a runaway loop gets stopped and looked at.
 var controlCommands = map[string]bool{"/stop": true, "/cancel": true, "/status": true, "/queue": true, "/help": true, "/?": true,
-	"/sessions": true, "/list": true, "/ls": true}
+	"/sessions": true, "/list": true, "/ls": true, "/kill": true}
 
 func isControl(text string) bool {
 	cmd, _, _ := strings.Cut(text, " ")
@@ -590,25 +591,16 @@ func (b *Bridge) Handle(handle, text string, files []string) {
 	ownerPaused := b.ownerPaused
 	b.mu.Unlock()
 	control := isControl(text)
+	what := (&job{Text: text, Files: files}).snippet()
 	if ownerPaused && !control {
-		b.mu.Lock()
-		tell := time.Since(b.pausedTold) > 10*time.Minute
-		if tell {
-			b.pausedTold = time.Now()
-		}
-		b.mu.Unlock()
-		b.logf("paused by the owner: ignoring a request")
-		if tell {
-			b.say("", "⏸ Baton is paused by the Mac's owner, so nothing runs. It starts again when they text: baton start")
-		}
+		b.logf("paused by the owner: refusing a request")
+		b.say("", fmt.Sprintf("⛔ NOT RUN · %s: Baton is paused by the Mac's owner, so nothing runs. It starts again when they text: baton start", what))
 		return
 	}
 	if !control {
-		if over, first := b.overLimit(time.Now()); over {
-			b.logf("over %d requests in the last hour: ignoring", b.Config.MaxPerHour)
-			if first {
-				b.say("", fmt.Sprintf("Paused: more than %d requests in the last hour. Try again later. (/stop, /status and /queue still work.)", b.Config.MaxPerHour))
-			}
+		if over, _ := b.overLimit(time.Now()); over {
+			b.logf("over %d requests in the last hour: refusing", b.Config.MaxPerHour)
+			b.say("", fmt.Sprintf("⛔ NOT RUN · %s: Paused, more than %d requests in the last hour. Send it again later. (/stop, /status and /queue still work.)", what, b.Config.MaxPerHour))
 			return
 		}
 	}
@@ -620,10 +612,16 @@ func (b *Bridge) Handle(handle, text string, files []string) {
 		b.command(text)
 		return
 	}
+	if strings.HasPrefix(text, "@") {
+		if folder, rest, ok := atFolder(text); ok {
+			b.toFolder(folder, rest, files)
+			return
+		}
+	}
 	b.mu.Lock()
 	target := b.sessions[b.current]
 	if strings.HasPrefix(text, "@") {
-		name, rest, _ := strings.Cut(text[1:], " ")
+		name, rest := cutWord(text[1:])
 		if s := b.sessions[strings.ToLower(name)]; s != nil {
 			target, text = s, strings.TrimSpace(rest)
 		} else {
@@ -640,6 +638,106 @@ func (b *Bridge) Handle(handle, text string, files []string) {
 	j := &job{ID: b.nextTask, Text: text, Files: files, Session: target.Name}
 	b.mu.Unlock()
 	b.dispatch(target, j)
+}
+
+// cutWord splits off the first word, at any white space.
+func cutWord(s string) (string, string) {
+	if i := strings.IndexFunc(s, unicode.IsSpace); i >= 0 {
+		return s[:i], strings.TrimSpace(s[i:])
+	}
+	return s, ""
+}
+
+// atFolder reads "@<folder> <task>": a folder rather than a session name
+// when it has a / or starts with ~ (session names have neither). A folder
+// with spaces goes in quotes.
+func atFolder(text string) (folder, rest string, ok bool) {
+	t := text[1:]
+	if q := t[:min(1, len(t))]; q == `"` || q == "'" {
+		if end := strings.Index(t[1:], q); end >= 0 {
+			return t[1 : end+1], strings.TrimSpace(t[end+2:]), true
+		}
+	}
+	folder, rest = cutWord(t)
+	return folder, rest, strings.Contains(folder, "/") || strings.HasPrefix(folder, "~")
+}
+
+// sessionIn finds the session working in dir: a live one first, then a
+// background one. Call with b.mu held.
+func (b *Bridge) sessionIn(dir string) *session {
+	var bg *session
+	for _, s := range b.sortedSessions() {
+		if s.Dir != dir {
+			continue
+		}
+		if s.live != nil {
+			return s
+		}
+		if bg == nil {
+			bg = s
+		}
+	}
+	return bg
+}
+
+// toFolder sends a task to the session in a folder, opening one there when
+// there's none. A folder outside the home session's folder needs the owner's
+// approval first, as /open does.
+func (b *Bridge) toFolder(folder, text string, files []string) {
+	dir := resolveDir(folder, b.Config.Dir)
+	if text == "" && len(files) == 0 {
+		b.say("", fmt.Sprintf("Send the task after the folder, for example: claudecode:: @%s what changed today?", tildePath(dir)))
+		return
+	}
+	b.mu.Lock()
+	s := b.sessionIn(dir)
+	if s != nil {
+		b.nextTask++
+		j := &job{ID: b.nextTask, Text: text, Files: files, Session: s.Name}
+		b.mu.Unlock()
+		b.dispatch(s, j)
+		return
+	}
+	b.mu.Unlock()
+	what := (&job{Text: text, Files: files}).snippet()
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		msg := b.missingFolder(dir)
+		if err == nil {
+			msg = tildePath(dir) + " is a file, not a folder."
+		}
+		b.say("", fmt.Sprintf("⛔ NOT RUN · %s: %s", what, msg))
+		return
+	}
+	run := func() {
+		b.mu.Lock()
+		s := b.sessionIn(dir)
+		opened := s == nil
+		if opened {
+			s = &session{Name: b.uniqueName(filepath.Base(dir)), Dir: dir}
+			b.addBackground(s)
+			b.saveState()
+		}
+		b.nextTask++
+		j := &job{ID: b.nextTask, Text: text, Files: files, Session: s.Name}
+		b.mu.Unlock()
+		if opened {
+			b.logf("opened %s in %s for task %d", s.Name, dir, j.ID)
+			b.say(s.Name, fmt.Sprintf("📂 No session was open in %s, so Baton opened %s there for #%d %s. @%s or @%s reaches it again; /kill %s ends it.",
+				tildePath(dir), s.Name, j.ID, j.snippet(), s.Name, tildePath(dir), s.Name))
+		}
+		b.dispatch(s, j)
+	}
+	if b.Config.Approvals != approvalsOff && !within(dir, b.Config.Dir) {
+		a := b.requestApproval("", 0, fmt.Sprintf("open a session in %s, outside %s, and run %s there", tildePath(dir), tildePath(b.Config.Dir), what),
+			"Claude Code would work in that folder with full access")
+		go func() {
+			if <-a.done; a.ok {
+				run()
+			}
+		}()
+		return
+	}
+	run()
 }
 
 func (b *Bridge) dispatch(s *session, j *job) {
@@ -665,23 +763,49 @@ func (b *Bridge) dispatch(s *session, j *job) {
 	s.mu.Lock()
 	if len(s.queue) >= maxQueue {
 		s.mu.Unlock()
-		b.say(s.Name, fmt.Sprintf("Too many tasks waiting in %s; #%d wasn't queued. Send it again later.", s.Name, j.ID))
+		b.say(s.Name, fmt.Sprintf("⛔ NOT RUN · #%d %s: %d tasks are already waiting in %s, so it wasn't queued. Send it again later, or /queue to see them.", j.ID, j.snippet(), maxQueue, s.Name))
 		return
 	}
-	ahead := len(s.queue)
-	if s.running != nil {
-		ahead++
-	}
 	s.queue = append(s.queue, j)
+	ack := ""
+	if s.running != nil || len(s.queue) > 1 {
+		ack = b.queuedText(s, j)
+	}
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
 	b.save()
-	if ahead > 0 {
-		b.say(s.Name, fmt.Sprintf("⏳ QUEUED · #%d %s (%d ahead in %s)", j.ID, j.snippet(), ahead, s.Name))
+	if ack != "" {
+		b.say(s.Name, ack)
 	}
+}
+
+// queuedText acknowledges a task that has to wait: its place in line, what
+// runs now, and that the running task won't see it. Call with s.mu held.
+func (b *Bridge) queuedText(s *session, j *job) string {
+	pos := len(s.queue)
+	for i, q := range s.queue {
+		if q == j {
+			pos = i + 1
+		}
+	}
+	msg := fmt.Sprintf("⏳ QUEUED · #%d %s · number %d in line in %s.", j.ID, j.snippet(), pos, s.Name)
+	if r := s.running; r != nil {
+		msg += fmt.Sprintf(" Running now: #%d %s, for %s", r.ID, r.snippet(), roundDur(time.Since(s.started)))
+		if s.waiting != "" {
+			msg += ", waiting for the owner's " + s.waiting
+		}
+		msg += fmt.Sprintf(". #%d starts after ", j.ID)
+		if pos > 1 {
+			msg += "the tasks ahead of it finish"
+		} else {
+			msg += "that finishes"
+		}
+		msg += fmt.Sprintf("; #%d doesn't see it while it works.", r.ID)
+	}
+	return msg + fmt.Sprintf(" /cancel #%d drops it; /stop %s stops everything in %s.", j.ID, s.Name, s.Name)
 }
 
 // worker runs a background session's tasks one at a time: one Claude Code
@@ -829,13 +953,15 @@ func (b *Bridge) helpText() string {
 /sessions: list sessions; * is the one you're talking to
 /use <name>: talk to that session
 @<name> <task>: send one task to a session without switching
+@<folder> <task>: send one task to the session in that folder (like @~/repo/app), opening one there if there's none
 /status [name]: what a session is doing, its queue and its last actions
 /queue: every running and queued task, by number
 /cancel #<n>: cancel task n (stops it if it's running)
 /stop [name]: stop the running task and drop the queue
 /new [name]: forget the conversation and start fresh
 /close [name]: close a session (you go back to home)
-Each task gets a number. Answers start with ✅ DONE, ❌ FAILED, ❓ NEEDS INPUT, ⏹ STOPPED or ⏱ TIMED OUT and the number. Reply to a ❓ NEEDS INPUT in the same session. Risky actions wait for the Mac owner's approval.
+/kill <name>: end a session now: stop its task and everything it started, drop its queue, refuse its approvals, close it
+Each task gets a number. Answers start with ✅ DONE, ❌ FAILED, ❓ NEEDS INPUT, ⏹ STOPPED or ⏱ TIMED OUT and the number. A task sent to a busy session is queued (⏳ QUEUED, with its place in line) or refused (⛔ NOT RUN). Reply to a ❓ NEEDS INPUT in the same session. Risky actions wait for the Mac owner's approval.
 Anything else goes to the current session. Live sessions are Claude Code windows open on the Mac.`, tildePath(b.Config.Dir))
 }
 
@@ -899,6 +1025,12 @@ func (b *Bridge) command(text string) {
 		b.say(s.Name, "Started a new conversation.")
 	case "/close", "/end":
 		b.close(rest)
+	case "/kill":
+		if rest == "" {
+			b.say("", "Which session? For example: claudecode:: /kill ems (/sessions lists them)")
+			return
+		}
+		b.kill(rest)
 	default:
 		b.say("", fmt.Sprintf("Unknown command %s.\n%s", cmd, b.helpText()))
 	}
@@ -1162,7 +1294,7 @@ func (b *Bridge) open(arg string, create bool) {
 		a := b.requestApproval("", 0, fmt.Sprintf("open a session in %s, outside %s", tildePath(dir), tildePath(b.Config.Dir)),
 			"Claude Code would work in that folder with full access")
 		go func() {
-			if <-a.done {
+			if <-a.done; a.ok {
 				b.openNow(dir, name, create)
 			}
 		}()
@@ -1295,6 +1427,7 @@ func (b *Bridge) close(name string) {
 	}
 	b.saveState()
 	b.mu.Unlock()
+	b.forget(s.Name)
 	s.stop()
 	s.mu.Lock()
 	if s.cancel != nil {
@@ -1319,6 +1452,77 @@ func (b *Bridge) close(name string) {
 		msg += fmt.Sprintf(" (To read it on the Mac: cd %s && claude --resume %s)", tildePath(s.Dir), sid)
 	}
 	b.say(homeSession, msg)
+}
+
+// kill ends a session by name (or by its folder) right away: its running
+// task and everything that started are stopped, its queue is dropped, its
+// pending approvals are refused, its grants are forgotten, and the session is
+// closed. home stays, emptied, since it's the fallback.
+func (b *Bridge) kill(name string) {
+	b.mu.Lock()
+	s := b.sessions[strings.ToLower(name)]
+	if s == nil && (strings.Contains(name, "/") || strings.HasPrefix(name, "~")) {
+		s = b.sessionIn(resolveDir(name, b.Config.Dir))
+	}
+	if s == nil {
+		t := b.listText()
+		b.mu.Unlock()
+		b.say("", fmt.Sprintf("No session called %q. %s", name, t))
+		return
+	}
+	if s.Name != homeSession && s.live == nil {
+		delete(b.sessions, s.Name)
+		if b.current == s.Name {
+			b.current = homeSession
+		}
+	}
+	b.mu.Unlock()
+	refused := b.forget(s.Name)
+	var parts []string
+	if len(refused) > 0 {
+		parts = append(parts, "refused approval "+strings.Join(refused, ", "))
+	}
+	if s.live != nil {
+		s.live.close(b.agent() + " killed this session: stop what you were doing for it. Its messages no longer come here.")
+		b.dropLive(s)
+		b.logf("killed live session %s", s.Name)
+		b.say(homeSession, fmt.Sprintf("☠️ Killed the live session %s (%s): disconnected, and told it to stop%s. Its window on the Mac stays open.", s.Name, tildePath(s.Dir), joinParts(parts)))
+		return
+	}
+	if s.Name != homeSession {
+		s.stop() // the worker ends without reporting
+	}
+	s.mu.Lock()
+	if s.running != nil {
+		parts = append([]string{fmt.Sprintf("stopped #%d and everything it started", s.running.ID)}, parts...)
+	}
+	var dropped []string
+	for _, j := range s.queue {
+		dropped = append(dropped, fmt.Sprintf("#%d", j.ID))
+	}
+	if len(dropped) > 0 {
+		parts = append(parts, "dropped queued "+strings.Join(dropped, ", "))
+	}
+	s.queue = nil
+	cancel := s.cancel
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	b.save()
+	b.logf("killed %s", s.Name)
+	if s.Name == homeSession {
+		b.say(homeSession, fmt.Sprintf("☠️ Killed home's work%s. home stays open: it's the fallback session.", joinParts(parts)))
+		return
+	}
+	b.say(homeSession, fmt.Sprintf("☠️ Killed session %s (%s)%s. Now talking to home.", s.Name, tildePath(s.Dir), joinParts(parts)))
+}
+
+func joinParts(parts []string) string {
+	if len(parts) == 0 {
+		return ": nothing was running"
+	}
+	return ": " + strings.Join(parts, "; ")
 }
 
 // ---- replying ------------------------------------------------------------
@@ -1439,7 +1643,7 @@ func splitMessage(text string, n int) []string {
 //
 //	notice{text}, result{id, ok, error}, closed{text}
 //
-// gate → baton: approval{name, task, text, reason}; baton → gate: decision{ok, text}
+// gate → baton: approval{name, task, text, reason, always, grants}; baton → gate: decision{ok, text}
 type hubFrame struct {
 	Type   string   `json:"type"`
 	ID     int64    `json:"id,omitempty"`
@@ -1452,6 +1656,8 @@ type hubFrame struct {
 	Files  []string `json:"files,omitempty"`
 	OK     bool     `json:"ok,omitempty"`
 	Error  string   `json:"error,omitempty"`
+	Always bool     `json:"always,omitempty"` // approval: on the always-ask list
+	Grants []string `json:"grants,omitempty"` // approval: what approving grants the session
 }
 
 type liveConn struct {
@@ -1565,6 +1771,7 @@ func (b *Bridge) dropLive(s *session) {
 		return
 	}
 	delete(b.sessions, s.Name)
+	delete(b.grants, s.Name)
 	if b.current == s.Name {
 		b.current = homeSession
 	}

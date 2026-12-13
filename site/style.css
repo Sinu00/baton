@@ -211,9 +211,7 @@ code { font-family: var(--mono); }
 .flow li + li::before { content: ""; position: absolute; left: 15px; top: -10px; width: 2px; height: 10px; background: #cfd3da; }
 .fi { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: #fff; }
 .fi svg { width: 17px; height: 17px; fill: currentColor; }
-.fi.you { background: #1f8bff; }
-.fi.inst { background: var(--coral); }
-.fi.done { background: var(--green); }
+.fi.you, .fi.inst, .fi.done { background: var(--ink); }
 :where(button).button { border: 0; font-family: inherit; cursor: pointer; }
 .disc.cc { background: #f4ece6; }
 .disc.cc img { width: 16px; height: 16px; }

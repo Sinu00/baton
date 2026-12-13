@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -22,7 +23,7 @@ const usage = `baton lets your AI agent use Claude Code on this Mac over iMessag
 Your agent texts "claudecode:: <task>"; Claude Code runs here and texts the answer (and files) back.
 
 Usage:
-  baton setup --handle <agent's number or email> [options]   set up, or change settings
+  baton setup [options]        set up: asks which iMessage chat is your agent, and can text it the welcome message
   baton intro                  print the message that teaches your agent to use Baton
   baton live [claude options]  open Claude Code in this folder, connected to your agent
   baton status                 show settings, sessions, tasks and whether Messages is readable
@@ -32,7 +33,10 @@ Usage:
   baton version
 
 Options for setup:
-  --handle H               your agent's phone number or email, as Messages shows it (repeat for several)
+  --handle H               your agent's phone number or email, as Messages shows it (repeat for several);
+                           without it, setup lists your recent iMessage chats and asks which one is the agent
+  --pick                   choose the agent again from the list
+  --send-intro             text the welcome message (baton intro) to the agent from your Messages
   --name NAME              your agent's name, used in messages to Claude (default "your agent")
   --dir PATH               the home session's folder, where relative /open paths start (default ~/repo, created if missing)
   --permission-mode MODE   Claude Code's permission mode (default bypassPermissions: full access, no prompts)
@@ -112,20 +116,28 @@ func cmdRun() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg, err := loadConfig()
-	if err == nil && len(cfg.Handles) == 0 {
-		err = fmt.Errorf("no agent handle in %s", configPath())
-	}
 	if err != nil {
-		logger.Printf("not set up (%v). Run: baton setup --handle <agent's number>", err)
+		logger.Printf("not set up (%v). Run: baton setup", err)
 		if underLaunchd() { // KeepAlive would restart us in a loop: wait for setup to replace us
 			<-ctx.Done()
 		}
 		return 1
 	}
+	if len(cfg.Handles) == 0 { // setup is asking which chat is the agent: list the chats for it, relay nothing
+		logger.Printf("baton %s waiting for setup to choose the agent", version)
+		go reportAccess(ctx)
+		go reportChats(ctx)
+		<-ctx.Done()
+		return 0
+	}
+	os.Remove(chatsPath())
 	logger.Printf("baton %s starting", version)
 	go reportAccess(ctx)
 	b := &Bridge{Config: cfg, DB: ChatDB{Path: chatDBPath()}, Sender: newMessagesSender(), Logger: logger, SocketPath: socketPath(), GateCommand: executablePath()}
 	b.Start(ctx)
+	if cfg.SendIntro {
+		go sendIntro(ctx, cfg, b.Sender, logger)
+	}
 	<-ctx.Done()
 	logger.Printf("stopped")
 	return 0
@@ -181,8 +193,17 @@ func cmdSetup(args []string) int {
 		return 1
 	}
 	var handles []string
+	var pick, intro bool
 	for i := 0; i < len(args); i++ {
 		flag, val := args[i], ""
+		switch flag {
+		case "--pick":
+			pick = true
+			continue
+		case "--send-intro":
+			intro = true
+			continue
+		}
 		if k, v, ok := strings.Cut(flag, "="); ok && strings.HasPrefix(flag, "--") {
 			flag, val = k, v
 		} else if i+1 < len(args) {
@@ -239,10 +260,11 @@ func cmdSetup(args []string) int {
 	if len(handles) > 0 {
 		cfg.Handles = handles
 	}
-	if len(cfg.Handles) == 0 {
-		fmt.Fprint(os.Stderr, "Missing --handle: your agent's phone number or email, as Messages shows it.\n\n"+usage)
-		return 2
+	if pick {
+		cfg.Handles = nil
 	}
+	pairing := len(cfg.Handles) == 0
+	cfg.SendIntro = false
 	for _, h := range cfg.Handles {
 		if strings.HasPrefix(h, "-") {
 			fmt.Fprintf(os.Stderr, "%q isn't a phone number or email\n", h)
@@ -294,21 +316,86 @@ func cmdSetup(args []string) int {
 		return 1
 	}
 	fmt.Println("✓ Baton can read Messages")
-	for _, h := range cfg.Handles {
-		if ok, err := (ChatDB{Path: chatDBPath()}).HasHandle(h); err == nil && !ok {
-			fmt.Printf("! No iMessage conversation with %s on this Mac yet (Baton ignores SMS). Text it once from the Messages app.\n", h)
+	if pairing {
+		chats, ok := waitForChats(start, 15*time.Second)
+		if !ok || len(chats) == 0 {
+			fmt.Println("\n! No iMessage chats found on this Mac yet (Baton ignores SMS).")
+			fmt.Println("  Text your agent once from the Messages app on this Mac, then run: " + tildePath(bin) + " setup")
+			return 1
+		}
+		tty := openTTY()
+		if tty == nil { // another program is running setup: it asks its user, then runs setup again with the answer
+			fmt.Println("\nLast step: choose which chat is the AI agent. Recent iMessage chats on this Mac, newest first:")
+			printChats(os.Stdout, chats, false, time.Now())
+			fmt.Println("\nAsk the user which one is their agent and what it is called, then run:")
+			fmt.Printf("  %s setup --handle <number or email from the list> --name <agent's name> --send-intro\n", tildePath(bin))
+			fmt.Println("(--send-intro texts the welcome message to the agent from the user's Messages: ask them first.)")
+			return 0
+		}
+		defer tty.Close()
+		in := bufio.NewReader(tty)
+		h := pickChat(in, tty, chats, time.Now())
+		if h == "" {
+			fmt.Println("\nNo agent chosen. Run " + tildePath(bin) + " setup when you're ready.")
+			return 1
+		}
+		cfg.Handles = []string{h}
+		if cfg.AgentName == "your agent" {
+			if name := ask(in, tty, "What is your agent called? (Enter to skip): "); name != "" {
+				cfg.AgentName = name
+			}
+		}
+		if !intro {
+			a := strings.ToLower(ask(in, tty, fmt.Sprintf("Text the welcome message to %s now, so it knows how to use Baton? [Y/n]: ", h)))
+			intro = a == "" || a == "y" || a == "yes"
+		}
+	} else {
+		for _, h := range cfg.Handles {
+			if ok, err := (ChatDB{Path: chatDBPath()}).HasHandle(h); err == nil && !ok {
+				fmt.Printf("! No iMessage conversation with %s on this Mac yet (Baton ignores SMS). Text it once from the Messages app.\n", h)
+			}
+		}
+	}
+	if pairing || intro {
+		cfg.SendIntro = intro
+		sent := time.Now()
+		if err := writeJSON0600(configPath(), cfg); err != nil {
+			fmt.Printf("✗ Couldn't save settings: %v\n", err)
+			return 1
+		}
+		if err := restartLaunchAgent(); err != nil {
+			fmt.Printf("✗ Couldn't restart the background service: %v\n", err)
+			return 1
+		}
+		if intro {
+			fmt.Println("\nSending the welcome message. If macOS asks to let Baton control Messages, click OK.")
+			switch ok, reported, errText := waitForIntro(sent, 90*time.Second); {
+			case ok:
+				fmt.Printf("✓ Welcome message sent to %s\n", cfg.Handles[0])
+			case reported:
+				fmt.Printf("! Couldn't send it (%s). Run: baton intro   and send that message to your agent yourself.\n", errText)
+				intro = false
+			default:
+				fmt.Println("! Still waiting for Messages. If nothing arrives, run: baton intro   and send that message yourself.")
+				intro = false
+			}
 		}
 	}
 
-	fmt.Printf("\nAll set: %s can now use Claude Code on this Mac (%s).\n", strings.Join(cfg.Handles, ", "), cfg.PermissionMode)
+	fmt.Printf("\nAll set: %s (%s) can now use Claude Code on this Mac (%s).\n", cfg.AgentName, strings.Join(cfg.Handles, ", "), cfg.PermissionMode)
 	if cfg.Approvals != approvalsOff {
 		fmt.Println("Risky actions wait for your OK: reply \"approve <code>\" from your own phone in the chat with your agent.")
 		fmt.Println("Texting \"baton stop\" there stops everything; \"baton start\" resumes.")
 	}
 	fmt.Println("\nNext:")
-	fmt.Println("  1. Run: baton intro   and send that message to your agent, so it knows how to use Baton.")
-	fmt.Println("  2. The first reply makes macOS ask to let Baton control Messages: click OK.")
-	fmt.Println("  3. To watch a session, open one in any project with: baton live")
+	if intro {
+		fmt.Println("  1. Ask your agent for something, like: \"use Claude Code to list the files on my Desktop\".")
+		fmt.Println("  2. To watch a session, open one in any project with: baton live")
+	} else {
+		fmt.Println("  1. Run: baton intro   and send that message to your agent, so it knows how to use Baton.")
+		fmt.Println("  2. The first reply makes macOS ask to let Baton control Messages: click OK.")
+		fmt.Println("  3. To watch a session, open one in any project with: baton live")
+	}
 	return 0
 }
 
@@ -404,12 +491,16 @@ func cmdStatus() int {
 	fmt.Printf("Baton %s (%s)\n\n", version, tildePath(executablePath()))
 	cfg, err := loadConfig()
 	if err != nil {
-		fmt.Printf("✗ Not set up. Run: baton setup --handle <agent's number>\n")
+		fmt.Printf("✗ Not set up. Run: baton setup\n")
 		return 1
 	}
 	limit := fmt.Sprintf("%d requests an hour", cfg.MaxPerHour)
 	if cfg.MaxPerHour < 0 {
 		limit = "no hourly limit"
+	}
+	if len(cfg.Handles) == 0 {
+		fmt.Println("✗ No agent chosen yet. Run: baton setup")
+		return 1
 	}
 	fmt.Printf("Agent: %s (%s)\n", cfg.AgentName, strings.Join(cfg.Handles, ", "))
 	approvals := "risky actions wait for your OK (approve <code> from your phone)"
@@ -464,7 +555,7 @@ func cmdLogs() int {
 
 func cmdStart() int {
 	if _, err := loadConfig(); err != nil {
-		fmt.Println("✗ Not set up. Run: baton setup --handle <agent's number>")
+		fmt.Println("✗ Not set up. Run: baton setup")
 		return 1
 	}
 	if err := installLaunchAgent(installedBinary()); err != nil {

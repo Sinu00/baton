@@ -9,14 +9,15 @@ import (
 
 // Config is ~/.baton/config.json, written by `baton setup`.
 type Config struct {
-	Handles        []string `json:"handles"`         // who may use it: the agent's phone number or email, as Messages shows it
-	AgentName      string   `json:"agent_name"`      // what to call the agent in messages to Claude ("Instinct")
-	Dir            string   `json:"dir"`             // the home session's folder; relative /open paths start here (default ~/repo)
-	Claude         string   `json:"claude"`          // path to the claude binary
-	PermissionMode string   `json:"permission_mode"` // passed to --permission-mode
-	TimeoutMin     int      `json:"timeout_min"`     // per task; 0 means the default (180)
-	MaxPerHour     int      `json:"max_per_hour"`    // loop guard; 0 means the default (60), -1 means no limit
-	Approvals      string   `json:"approvals"`       // "risky" (default): risky actions wait for the owner's OK from their own phone; "off"
+	Handles        []string `json:"handles"`              // who may use it: the agent's phone number or email, as Messages shows it
+	AgentName      string   `json:"agent_name"`           // what to call the agent in messages to Claude ("Instinct")
+	Dir            string   `json:"dir"`                  // the home session's folder; relative /open paths start here (default ~/repo)
+	Claude         string   `json:"claude"`               // path to the claude binary
+	PermissionMode string   `json:"permission_mode"`      // passed to --permission-mode
+	TimeoutMin     int      `json:"timeout_min"`          // per task; 0 means the default (180)
+	MaxPerHour     int      `json:"max_per_hour"`         // loop guard; 0 means the default (60), -1 means no limit
+	Approvals      string   `json:"approvals"`            // "risky" (default): risky actions wait for the owner's OK from their own phone; "off"
+	SendIntro      bool     `json:"send_intro,omitempty"` // setup asked the service to text the welcome message to the agent; cleared once tried
 }
 
 func (c *Config) defaults() {
@@ -61,6 +62,8 @@ func configPath() string      { return filepath.Join(appDir(), "config.json") }
 func statePath() string       { return filepath.Join(appDir(), "sessions.json") }
 func cursorPath() string      { return filepath.Join(appDir(), "cursor.json") }
 func accessPath() string      { return filepath.Join(appDir(), "access.json") }
+func chatsPath() string       { return filepath.Join(appDir(), "chats.json") }
+func introPath() string       { return filepath.Join(appDir(), "intro.json") }
 func logPath() string         { return filepath.Join(appDir(), "baton.log") }
 func chatDBPath() string      { return filepath.Join(homeDir(), "Library", "Messages", "chat.db") }
 

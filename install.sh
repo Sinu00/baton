@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installs Baton on this Mac and runs its setup. Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Sinu00/baton/main/install.sh | bash -s -- --handle +15555550100 --name Instinct
-# Everything after "--" goes to `baton setup` (see README.md).
+#   curl -fsSL https://raw.githubusercontent.com/Sinu00/baton/main/install.sh | bash
+# Setup then asks which iMessage chat is your agent. To skip the question, pass options to
+# `baton setup` after "bash -s --", like: bash -s -- --handle +15555550100 --name Instinct
 set -euo pipefail
 
 REPO="${BATON_REPO:-Sinu00/baton}"
@@ -23,12 +24,5 @@ echo "Downloading Baton ($arch)…"
 curl -fsSL "$url" -o "$tmp/baton"
 chmod +x "$tmp/baton"
 
-if [ $# -eq 0 ]; then
-  echo
-  echo "Downloaded. Now tell Baton who your agent is, for example:"
-  echo "  $tmp/baton setup --handle +15555550100 --name Instinct"
-  echo "(re-run this installer with those options after \"bash -s --\" to do it in one go)"
-  trap - EXIT
-  exit 0
-fi
+# With no options, setup lists your recent iMessage chats and asks which one is your agent.
 "$tmp/baton" setup "$@"

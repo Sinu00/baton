@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Baton: let the AI agent you text use Claude Code on your Mac</title>
+  <meta name="description" content="Baton lets the AI agent you already text on iMessage use Claude Code on your Mac. Text a task, Claude Code builds it in the background, and the result lands back in the same chat. Risky actions wait for your OK.">
+  <meta property="og:title" content="Baton: your agent, with a Mac to work on">
+  <meta property="og:description" content="Text your AI agent a task. Baton passes it to Claude Code on your Mac, and the result comes back in the same chat.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://baton.craftit.here/img/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Baton's mascot beside the line: Give your agent a Mac to work on.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://baton.craftit.here/img/og.png">
+  <meta name="theme-color" content="#eceef1">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="icon" href="img/favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="img/favicon-16.png" type="image/png" sizes="16x16">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=Unbounded:wght@600;800&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-gh" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+    <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 .9l2.2 4.5 4.9.7-3.6 3.5.9 4.9L8 12.2l-4.4 2.3.9-4.9L.9 6.1l4.9-.7z"/></symbol>
+    <symbol id="i-term" viewBox="0 0 16 16"><path d="M2.5 4.5 6 8l-3.5 3.5M8 12h5.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 2v9M4 7.5 8 11.5l4-4M3 14h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <!-- The baton and the ring: the icon inside the Baton panel and menu bar on the desk. -->
+    <symbol id="i-baton" viewBox="2 1 26 30"><rect x="6.6" y="3" width="6" height="26" rx="3" transform="rotate(-9 9.6 16)"/><circle cx="18.6" cy="20" r="6.3" fill="none" stroke="currentColor" stroke-width="4.4"/></symbol>
+  </svg>
+
+  <header class="bar" id="bar">
+    <a class="brand" href="#top" aria-label="Baton home"><img src="logo.svg" alt="" width="34" height="34"><span>Baton</span></a>
+    <nav class="links" aria-label="Sections">
+      <a href="#story">Story</a>
+      <a href="#start">Get started</a>
+      <a href="#commands">Commands</a>
+      <a href="#releases">Releases</a>
+    </nav>
+    <div class="bar-actions">
+      <a class="pill light github" href="https://github.com/Sinu00/baton" aria-label="Star Baton on GitHub">
+        <svg class="gh"><use href="#i-gh"/></svg>
+        <span class="label">Star</span>
+        <span class="count" data-stars hidden><svg><use href="#i-star"/></svg><span></span></span>
+      </a>
+      <a class="pill dark" href="#start">
+        <svg><use href="#i-term"/></svg><span class="label">Install</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- The scroll story: one pinned stage, driven by how far you've scrolled through #story. -->
+    <section class="story" id="story" aria-label="How Baton works, as a story">
+      <div class="stage" id="stage">
+        <div class="wordmark" aria-hidden="true">BATON</div>
+
+        <div class="hero-copy" data-el="hero">
+          <p class="eyebrow"><span class="dot"></span>Mac · iMessage · Claude Code</p>
+          <h1>Text a task.<br><span>Get it built.</span></h1>
+          <p class="sub">Text the AI agent you already talk to on iMessage. Baton hands the job to Claude Code on your Mac, and the finished work lands back in the same chat.</p>
+          <div class="actions">
+            <a class="button dark" href="#start">
+              <svg><use href="#i-term"/></svg>
+              Install on Mac
+            </a>
+            <a class="button light github" href="https://github.com/Sinu00/baton" aria-label="Star Baton on GitHub">
+              <span class="disc"><svg><use href="#i-gh"/></svg></span>
+              Star on GitHub
+              <span class="count" data-stars hidden><svg><use href="#i-star"/></svg><span></span></span>
+            </a>
+          </div>
+          <p class="meta"><span data-latest>Latest release</span> · macOS · Apple silicon &amp; Intel</p>
+        </div>
+
+        <aside class="spec spec-a" data-el="spec" aria-hidden="true">
+          <span class="k">Setup</span>
+          <strong>1 line</strong>
+          <span class="v">Paste it into Terminal. About two minutes.</span>
+        </aside>
+        <aside class="spec spec-b" data-el="spec" aria-hidden="true">
+          <span class="k">Who gets in</span>
+          <strong>1 chat</strong>
+          <span class="v">Your agent’s. Everyone else is ignored.</span>
+        </aside>
+
+        <svg class="wires" id="wires" aria-hidden="true"></svg>
+
+        <ul class="agents" aria-label="Things your agent can ask for">
+          <li class="agent" style="--x:17;--y:29;--mx:27;--my:31;--from:-1" data-agent>
+            <span class="av site" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm0 0c2.6 2.6 3.9 5.8 3.9 9.5S14.6 18.9 12 21.5M12 2.5C9.4 5.1 8.1 8.3 8.1 12s1.3 6.9 3.9 9.5M3 12h18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+            <span class="who"><strong>A website</strong><small>“Build a site for my mom’s bakery”</small></span>
+          </li>
+          <li class="agent" style="--x:82;--y:25;--mx:73;--my:31;--from:1" data-agent>
+            <span class="av video" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h9A2.5 2.5 0 0 1 17 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 3 17.5zM17 10l4-2.5v9L17 14z"/></svg></span>
+            <span class="who"><strong>A video</strong><small>“Make a 30-second black hole explainer”</small></span>
+          </li>
+          <li class="agent" style="--x:13;--y:64;--mx:27;--my:78;--from:-1" data-agent>
+            <span class="av fix" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="who"><strong>A fix</strong><small>“The login test fails again. Fix it?”</small></span>
+          </li>
+          <li class="agent" style="--x:86;--y:62;--mx:73;--my:78;--from:1" data-agent>
+            <span class="av doc" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 2.5h8l5 5v12.5a1.5 1.5 0 0 1-1.5 1.5h-11.5a1.5 1.5 0 0 1-1.5-1.5v-16a1.5 1.5 0 0 1 1.5-1.5zM13.5 2.5V8h5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+            <span class="who"><strong>A document</strong><small>“Turn my notes into a trip budget PDF”</small></span>
+          </li>
+          <li class="agent" style="--x:50;--y:14;--mx:50;--my:90;--from:0" data-agent>
+            <span class="av tidy" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg></span>
+            <span class="who"><strong>A chore</strong><small>“Tidy my Downloads folder”</small></span>
+          </li>
+        </ul>
+
+        <!-- The mascot: the relay runner. -->
+        <!-- The baton itself: it starts in the mascot's empty hand, then goes to the task, to Claude Code and back. -->
+        <img class="cursor" id="cursor" src="img/baton.webp" alt="" aria-hidden="true" width="121" height="400">
+        <div class="robot" id="robot" aria-hidden="true">
+          <div class="halo"></div>
+          <img class="pose wave" src="img/mascot-wave.webp" alt="" width="740" height="1060">
+          <img class="pose tap" src="img/mascot-tap.webp" alt="" width="830" height="850">
+          <span class="chip mcp"><i></i>claudecode::</span>
+        </div>
+
+        <!-- The Mac. Its desk is drawn on a 1440 × 900 canvas and scaled to the screen. -->
+        <div class="mac" id="mac" aria-hidden="true">
+          <div class="lid">
+            <div class="screen" id="screen">
+              <div class="desk" id="desk">
+                <div class="menubar">
+                  <span class="mb-app"><b>Messages</b><span>File</span><span>Edit</span><span>View</span><span>Conversation</span><span>Window</span><span>Help</span></span>
+                  <span class="mb-right">
+                    <span class="mb-bot" data-busy><svg><use href="#i-baton"/></svg><i></i></span>
+                    <svg class="mb-ico" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5.2 12a10.5 10.5 0 0 1 13.6 0M8.4 15.4a6 6 0 0 1 7.2 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="19" r="1.6"/></svg>
+                    <svg class="mb-ico batt" viewBox="0 0 30 14"><rect x="1" y="1.5" width="24" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.4"/><rect x="3" y="3.5" width="16" height="7" rx="1.5"/><rect x="26.5" y="5" width="2" height="4" rx="1"/></svg>
+                    <span>Fri Dec 18&nbsp;&nbsp;4:20 PM</span>
+                  </span>
+                </div>
+
+                <!-- Messages, in the chat with the agent. -->
+                <div class="win msgs">
+                  <div class="titlebar"><i></i><i></i><i></i></div>
+                  <aside class="m-side">
+                    <span class="m-search">Search</span>
+                    <span class="m-chat on"><i class="m-av instinct"><svg viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></svg></i><span><b>Instinct</b><small>claudecode:: build a website…</small></span></span>
+                    <span class="m-chat"><i class="m-av">S</i><span><b>Sam</b><small>see you at 6</small></span></span>
+                    <span class="m-chat"><i class="m-av mom">M</i><span><b>Mom</b><small>The bread smells amazing</small></span></span>
+                    <span class="m-chat"><i class="m-av">A</i><span><b>Ana</b><small>Lunch Thursday?</small></span></span>
+                  </aside>
+                  <div class="m-main">
+                    <div class="m-head"><i class="m-av instinct"><svg viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></svg></i><b>Instinct</b><span class="m-allowed" data-id="allowed">your agent</span></div>
+                    <div class="thread" id="thread">
+                      <p class="m-time">Today 4:12 PM</p>
+                      <p class="bub me">Can you build a website for my mom’s bakery? Menu, opening hours, a few photos.</p>
+                      <p class="bub them">Love that! I’ll get Claude Code on your Mac to build it.</p>
+                      <p class="bub them task" id="taskMsg" data-id="#12">claudecode:: build a website for my mom’s bakery, Sweet Crumbs: menu, hours, photos</p>
+                      <p class="bub them done" id="doneMsg"><b>✅ DONE · #12</b>Sweet Crumbs is ready: 3 pages, 12 menu items, works on phones.<small>sweet-crumbs/index.html</small></p>
+                    </div>
+                    <div class="m-compose"><span>iMessage</span></div>
+                  </div>
+
+                  <!-- Claude Code, running the task Baton handed over. -->
+                  <div class="sheet" id="sheet">
+                    <p class="sheet-title"><img src="img/claude.svg" alt="" width="18" height="18">Claude Code <em>~/repo/sweet-crumbs</em></p>
+                    <label class="field" data-id="claude -p"><span>Task #12 from Instinct</span><span class="input"><span class="prompt">&gt;</span><span id="typed"></span><i class="caret"></i></span></label>
+                    <div class="row"><span>Session</span><span><i class="swatch"></i>sweet-crumbs</span></div>
+                    <div class="row"><span>Progress</span><span>step 3 of 3 · checking on a phone</span></div>
+                    <div class="sheet-btns"><span class="ghost">/status</span><span class="primary" data-id="reply">Send back</span></div>
+                  </div>
+                </div>
+
+                <div class="win panel baton-log">
+                  <div class="p-head">
+                    <span class="p-bot"><svg><use href="#i-baton"/></svg></span>
+                    <span><b>Baton</b><small><i class="live"></i>On · this Mac</small></span>
+                  </div>
+                  <p class="p-label">Sessions</p>
+                  <div class="p-agents"><span>home</span><span class="on">sweet-crumbs</span><span>blackholes</span><span>trip</span></div>
+                  <p class="p-label">Instinct is using Claude Code</p>
+                  <ol class="log" data-log>
+                    <li><code>claudecode::</code><span>#12 from Instinct</span></li>
+                    <li><code>claude -p</code><span>in ~/repo/sweet-crumbs</span></li>
+                    <li><code>⏳ WORKING</code><span>“Creating the pages”</span></li>
+                    <li><code>✅ DONE</code><span>sent back to Instinct</span></li>
+                  </ol>
+                </div>
+
+                <div class="toast" id="toast"><span class="t-av"><svg viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></svg></span><span><b>Instinct</b> Your mom’s site is ready! Want online orders next?</span></div>
+
+                <div class="dock"><i></i><i></i><i></i><i></i><i class="msg-ico"><svg viewBox="0 0 24 24"><path d="M12 3.5c5 0 9 3.3 9 7.5s-4 7.5-9 7.5c-1 0-2-.1-2.9-.4L4.5 20l1.3-3.6C4.1 15 3 13.1 3 11c0-4.2 4-7.5 9-7.5z"/></svg></i><i></i><i class="term-ico"><svg><use href="#i-term"/></svg></i><i></i></div>
+
+                <div class="ripple" id="ripple"></div>
+              </div>
+            </div>
+            <span class="notch"></span>
+          </div>
+          <div class="base"><span></span></div>
+        </div>
+
+        <!-- Under the Mac on phones: the same log, readable. -->
+        <div class="mobile-log" aria-hidden="true">
+          <p class="p-label">Instinct is using Claude Code</p>
+          <ol class="log" data-log>
+            <li><code>claudecode::</code><span>#12 from Instinct</span></li>
+            <li><code>claude -p</code><span>~/repo/sweet-crumbs</span></li>
+            <li><code>⏳ WORKING</code><span>Creating the pages</span></li>
+            <li><code>✅ DONE</code><span>sent back</span></li>
+          </ol>
+        </div>
+
+        <div class="captions" aria-live="polite">
+          <p class="cap" data-cap="0"><span class="n">01</span><span><b>Your agent can talk.</b> It plans, remembers and texts you all day. But it can’t build anything on your Mac.</span></p>
+          <p class="cap" data-cap="1"><span class="n">02</span><span><b>Baton passes the baton.</b> Every message your agent starts with <code>claudecode::</code> goes to Claude Code, the builder already on your Mac.</span></p>
+          <p class="cap" data-cap="2"><span class="n">03</span><span><b>Claude Code does the work.</b> In your folders, in the background, with a short update every minute or so. Risky steps wait for your OK.</span></p>
+          <p class="cap" data-cap="3"><span class="n">04</span><span><b>Then it passes it back.</b> The answer and the files land in the same chat. Your agent tells you it’s done.</span></p>
+        </div>
+
+        <ol class="chapters" aria-hidden="true">
+          <li data-chap="0"><span>Your agent</span></li>
+          <li data-chap="1"><span>Baton</span></li>
+          <li data-chap="2"><span>Your Mac</span></li>
+        </ol>
+        <p class="scroll-cue" aria-hidden="true"><span></span>Scroll to see it work</p>
+      </div>
+    </section>
+
+
+    <section class="start" id="start" aria-labelledby="start-title">
+      <div class="wrap">
+        <div class="head">
+          <p class="kicker">Get started</p>
+          <h2 id="start-title">Three steps.<br><span>Then just text.</span></h2>
+        </div>
+        <div class="start-grid">
+          <figure class="laptop-art">
+            <img src="img/mascot-laptop.webp" width="560" height="720" alt="The Baton mascot at a laptop" loading="lazy">
+          </figure>
+          <ol class="steps">
+            <li>
+              <span class="num">01</span>
+              <div>
+                <h3>Paste one line into Terminal</h3>
+                <p>Baton installs itself, checks that Claude Code is there, and starts in the background.</p>
+                <div class="code">
+                  <code>curl -fsSL https://raw.githubusercontent.com/Sinu00/baton/main/install.sh | bash</code>
+                  <button type="button" class="copy" data-copy>Copy</button>
+                </div>
+              </div>
+            </li>
+            <li>
+              <span class="num">02</span>
+              <div>
+                <h3>Switch Baton on</h3>
+                <p>Your Mac opens <b>Privacy &amp; Security › Full Disk Access</b>. Turn Baton on so it can read your agent’s messages.</p>
+              </div>
+            </li>
+            <li>
+              <span class="num">03</span>
+              <div>
+                <h3>Pick your agent</h3>
+                <p>Baton lists your recent iMessage chats. Choose your agent, and Baton sends it the welcome message that teaches it everything.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+        <details class="unblock" id="ask-claude">
+          <summary>Rather have Claude Code set it up for you? Paste this prompt</summary>
+          <div class="code">
+            <code>Install Baton on this Mac. Run "curl -fsSL https://raw.githubusercontent.com/Sinu00/baton/main/install.sh | bash" with a 6 minute timeout and follow what it prints. Ask me which chat is my AI agent, and ask before texting anyone.</code>
+            <button type="button" class="copy" data-copy>Copy</button>
+          </div>
+          <p class="needs">You need a Mac signed in to iMessage, Claude Code installed and logged in, and a chat with your agent in Messages.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="tools" id="commands" aria-labelledby="tools-title">
+      <div class="wrap">
+        <div class="head">
+          <p class="kicker">Commands</p>
+          <h2 id="tools-title">Everything your agent<br><span>can say to Baton.</span></h2>
+          <p class="lede">You never type these: your agent does. Every message for Claude Code starts with <code>claudecode::</code>, and the welcome message teaches your agent all of it.</p>
+        </div>
+        <div class="tool-grid">
+          <article class="tcard">
+            <span class="ticon see"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v10H9l-5 4z"/></svg></span>
+            <h3>Ask</h3>
+            <p>Send a task to the current session, to one by name, or to a folder.</p>
+            <ul><li>&lt;task&gt;</li><li>@name &lt;task&gt;</li><li>@~/repo/app &lt;task&gt;</li><li>/new</li></ul>
+          </article>
+          <article class="tcard">
+            <span class="ticon act"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg></span>
+            <h3>Sessions</h3>
+            <p>One Claude Code conversation per folder, each with its own memory.</p>
+            <ul><li>/open</li><li>/create</li><li>/sessions</li><li>/use</li><li>/close</li><li>/kill</li></ul>
+          </article>
+          <article class="tcard">
+            <span class="ticon apps"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span>
+            <h3>Watch</h3>
+            <p>Every task gets a number. See what’s running, what’s waiting and the last steps.</p>
+            <ul><li>/status</li><li>/queue</li><li>/help</li></ul>
+          </article>
+          <article class="tcard">
+            <span class="ticon opt"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></span>
+            <h3>Stop</h3>
+            <p>Cancel one task, or stop a session and drop what’s queued.</p>
+            <ul><li>/cancel #12</li><li>/stop</li></ul>
+          </article>
+        </div>
+
+        <div class="reach">
+          <div class="r-card">
+            <span class="r-k">Only your agent</span>
+            <code>your agent’s chat → allowed</code>
+            <p>Baton listens to one chat. Anyone else who texts your Mac is ignored.</p>
+          </div>
+          <div class="r-card">
+            <span class="r-k">Risky steps wait</span>
+            <code>approve 4821</code>
+            <p>Writing outside the folder asks once. Force-pushes, sudo and secrets always ask. Only you can approve, from your own phone.</p>
+          </div>
+          <div class="r-card">
+            <span class="r-k">One text stops it all</span>
+            <code>baton stop</code>
+            <p>Every task stops until you text <b>baton start</b>.</p>
+          </div>
+        </div>
+
+        <ul class="promises">
+          <li><b>No account.</b> No server in between.</li>
+          <li><b>Runs on your Mac,</b> with your Claude Code.</li>
+          <li><b>Answers come back</b> as texts and files.</li>
+          <li><b>Open source.</b> MIT licensed.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="releases" id="releases" aria-labelledby="rel-title">
+      <div class="wrap">
+        <div class="head">
+          <p class="kicker">Releases</p>
+          <h2 id="rel-title">Fresh builds,<br><span>straight from GitHub.</span></h2>
+          <p class="lede">Each release ships one small binary for Apple silicon and one for Intel. The install line always fetches the latest.</p>
+        </div>
+        <ol class="rel-list" id="relList">
+          <li class="rel skeleton"><span></span></li>
+          <li class="rel skeleton"><span></span></li>
+          <li class="rel skeleton"><span></span></li>
+        </ol>
+        <a class="all-rel" href="https://github.com/Sinu00/baton/releases">All releases on GitHub →</a>
+      </div>
+    </section>
+
+    <section class="finale" aria-labelledby="fin-title">
+      <div class="wrap">
+        <div class="fin-card">
+          <img class="peek" src="img/mascot-peek.webp" width="840" height="544" alt="" loading="lazy">
+          <h2 id="fin-title">Give your agent<br><span>a Mac to work on.</span></h2>
+          <p class="sub">Free and open source. One line to install.</p>
+          <div class="actions">
+            <a class="button dark" href="#start">
+              <svg><use href="#i-term"/></svg>
+              Install on Mac
+            </a>
+            <a class="button light github" href="https://github.com/Sinu00/baton" aria-label="Star Baton on GitHub">
+              <span class="disc"><svg><use href="#i-gh"/></svg></span>
+              Star on GitHub
+              <span class="count" data-stars hidden><svg><use href="#i-star"/></svg><span></span></span>
+            </a>
+          </div>
+          <p class="meta"><span data-latest>Latest release</span> · macOS · Apple silicon &amp; Intel</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="logo.svg" alt="" width="26" height="26"><span>Baton</span></a>
+      <p>Baton guards against a confused agent and honest mistakes. It isn’t a sandbox: Claude Code runs with the permissions you set up.</p>
+      <nav><a href="https://github.com/Sinu00/baton">GitHub</a><a href="https://github.com/Sinu00/baton/blob/main/LICENSE">MIT License</a><a href="https://github.com/Sinu00/baton/issues">Issues</a></nav>
+    </div>
+  </footer>
+</body>
+</html>

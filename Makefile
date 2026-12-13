@@ -9,6 +9,6 @@ test:
 	go vet ./...
 	go test ./...
 
-# Build, then run setup with your options: make install ARGS="--handle +15555550100 --name Instinct"
+# Build, then run setup (it asks which chat is your agent). Options go in ARGS: make install ARGS="--name Instinct"
 install: build
 	./baton setup $(ARGS)

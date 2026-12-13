@@ -58,6 +58,54 @@ func (c ChatDB) HasHandle(handle string) (bool, error) {
 	return n > 0, nil
 }
 
+// RecentChats lists the iMessage conversations with the newest messages,
+// newest first: who it is with and the start of the last message. Setup uses
+// it to ask which one is the agent.
+func (c ChatDB) RecentChats(limit int) ([]ChatInfo, error) {
+	db, err := c.open()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.Query(`SELECT h.id, m.text, m.attributedBody, COALESCE(m.is_from_me, 0), COALESCE(m.date, 0)
+		FROM message m JOIN handle h ON h.ROWID = m.handle_id
+		WHERE h.service = 'iMessage' AND m.ROWID IN (
+			SELECT MAX(ROWID) FROM message
+			WHERE handle_id != 0 AND service = 'iMessage' AND COALESCE(associated_message_type, 0) = 0
+			GROUP BY handle_id)
+		ORDER BY m.ROWID DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ChatInfo
+	for rows.Next() {
+		var (
+			ci   ChatInfo
+			text sql.NullString
+			body []byte
+			date int64
+		)
+		if err := rows.Scan(&ci.Handle, &text, &body, &ci.FromMe, &date); err != nil {
+			return nil, err
+		}
+		s := text.String
+		if s == "" {
+			s = decodeAttributedBody(body)
+		}
+		if r := []rune(strings.Join(strings.Fields(strings.ReplaceAll(s, "\uFFFC", "")), " ")); len(r) > 44 {
+			ci.Last = string(r[:44]) + "…"
+		} else {
+			ci.Last = string(r)
+		}
+		if date > 0 {
+			ci.At = appleEpoch.Add(time.Duration(date))
+		}
+		out = append(out, ci)
+	}
+	return out, rows.Err()
+}
+
 // decodeAttributedBody pulls the plain string out of a typedstream
 // attributedBody blob: it follows the "NSString" class marker, after 5 bytes,
 // as a length-prefixed UTF-8 string (1 byte, or 0x81 + uint16 LE, or 0x82 +

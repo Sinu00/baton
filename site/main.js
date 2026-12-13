@@ -78,6 +78,8 @@ const lines = agents.map(() => {
 /* ---------- Layout ---------- */
 
 let W = 0, H = 0, mobile = false;
+// The part of the 1440 × 900 desk a phone shows: the chat with the agent.
+const VIEW = { x: 523, w: 560, h: 540, y: 70, yMax: 150, bottom: 700, top: 166 };
 const L = {};
 
 function layout() {
@@ -88,28 +90,35 @@ function layout() {
 
   // The Mac's natural size is its final size: it covers the stage on
   // desktop and fits the width on phones. It scales down for the way in.
+  // On phones the screen is taller and shows only the chat, so it can be read.
   const sw = mobile ? W - 12 : Math.max(W, H * 1.6);
-  const sh = sw / 1.6;
+  // It sits between the caption (top) and the log (bottom); on short phones
+  // the desk shrinks a little so the whole exchange still fits.
+  const sh = mobile ? Math.min(sw * 1.2, H - VIEW.top - mobileLog.offsetHeight - 28) : sw / 1.6;
+  const ds = mobile ? Math.min(sw / VIEW.w, sh / VIEW.h) : sw / 1440;
   const bezel = Math.max(6, sw * 0.014);
   const lw = sw + bezel * 2;
   const lh = sh + bezel * 2;
+  const macY = VIEW.top + lh / 2;
   mac.style.width = `${lw}px`;
   mac.style.height = `${lh}px`;
   mac.style.setProperty("--bezel", `${bezel}px`);
   mac.style.setProperty("--lidr", `${bezel * 2.2}px`);
-  desk.style.setProperty("--ds", sw / 1440);
+  desk.style.setProperty("--ds", ds);
+  desk.style.setProperty("--dx", mobile ? `${-(VIEW.x - (sw / ds - VIEW.w) / 2) * ds}px` : "0px");
+  desk.style.setProperty("--dy", mobile ? `${-clamp(VIEW.bottom - sh / ds, VIEW.y, VIEW.yMax) * ds}px` : "0px");
   L.mac = {
     lw, lh,
     s0: mobile ? .9 : Math.min(W * .66, 1000) / lw,
-    smallY: mobile ? H * .42 : H * .55,
-    finalY: mobile ? H * .42 : -bezel + lh / 2,
+    smallY: mobile ? macY : H * .55,
+    finalY: mobile ? macY : -bezel + lh / 2,
   };
 
   // Robot keyframes: hero, the middle of the story, and beside the Mac.
   const base = mobile ? H * .27 : H * .56;
   robot.style.setProperty("--rh", `${base}px`);
   // On phones the robot ends in the gap between the Mac and the tool log.
-  const macBottom = H * .42 + lh / 2 + bezel * 2;
+  const macBottom = macY + lh / 2 + bezel * 2;
   const logTop = H - 16 - mobileLog.offsetHeight;
   const endH = mobile ? clamp(logTop - macBottom - 12, H * .1, H * .24) : H * .46;
   const tapW = endH * (830 / 850);
@@ -226,7 +235,8 @@ function render(p, time) {
   chapters.classList.toggle("on", p > .08 && p < .58);
   const chap = p < .31 ? 0 : p < .55 ? 1 : 2;
   chapLis.forEach((li, i) => li.classList.toggle("on", i === chap));
-  bar.classList.toggle("away", !mobile && p > .6 && p < .995);
+  // The bar stays away until the full-screen Mac has scrolled off.
+  bar.classList.toggle("away", !mobile && p > .6 && story.getBoundingClientRect().bottom > 140);
 
   // On the Mac: the baton is picked up, handed to Claude Code, and passed back.
   if (p > .55) act(seg(p, .68, .97));

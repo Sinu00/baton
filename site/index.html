@@ -14,6 +14,8 @@
   <meta property="og:image:alt" content="Baton's mascot beside the line: Give your agent a Mac to work on.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://baton.craftit.here/img/og.png">
+  <meta property="og:url" content="https://baton.craftit.here/">
+  <link rel="canonical" href="https://baton.craftit.here/">
   <meta name="theme-color" content="#eceef1">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="icon" href="img/favicon-32.png" type="image/png" sizes="32x32">
@@ -42,6 +44,7 @@
       <a href="#start">Get started</a>
       <a href="#commands">Commands</a>
       <a href="#releases">Releases</a>
+      <a href="#questions">Questions</a>
     </nav>
     <div class="bar-actions">
       <a class="pill light github" href="https://github.com/Sinu00/baton" aria-label="Star Baton on GitHub">
@@ -64,7 +67,7 @@
         <div class="hero-copy" data-el="hero">
           <p class="eyebrow"><span class="dot"></span>Mac · iMessage · Claude Code</p>
           <h1>Text a task.<br><span>Get it built.</span></h1>
-          <p class="sub">Text the AI agent you already talk to on iMessage. Baton hands the job to Claude Code on your Mac, and the finished work lands back in the same chat.</p>
+          <p class="sub">Text the AI agent you already talk to on iMessage, like Instinct. Baton hands the job to Claude Code on your Mac, and the finished work lands back in the same chat.</p>
           <div class="actions">
             <a class="button dark" href="#start">
               <svg><use href="#i-term"/></svg>
@@ -76,7 +79,7 @@
               <span class="count" data-stars hidden><svg><use href="#i-star"/></svg><span></span></span>
             </a>
           </div>
-          <p class="meta"><span data-latest>Latest release</span> · macOS · Apple silicon &amp; Intel</p>
+          <p class="meta"><span data-latest>Free and open source</span> · macOS · Apple silicon &amp; Intel</p>
         </div>
 
         <aside class="spec spec-a" data-el="spec" aria-hidden="true">
@@ -255,6 +258,7 @@
               <div>
                 <h3>Switch Baton on</h3>
                 <p>Your Mac opens <b>Privacy &amp; Security › Full Disk Access</b>. Turn Baton on so it can read your agent’s messages.</p>
+                <p class="note">Baton only acts on the one chat you pick. It runs on your Mac: no account, no server in between.</p>
               </div>
             </li>
             <li>
@@ -354,6 +358,37 @@
       </div>
     </section>
 
+    <section class="faq" id="questions" aria-labelledby="faq-title">
+      <div class="wrap">
+        <div class="head">
+          <p class="kicker">Questions</p>
+          <h2 id="faq-title">Before you<br><span>install.</span></h2>
+        </div>
+        <div class="faq-list">
+          <details>
+            <summary>Does it cost anything?</summary>
+            <p>Baton is free and open source. The work is done by your own Claude Code, so it uses the Claude plan you already have.</p>
+          </details>
+          <details>
+            <summary>What do I need?</summary>
+            <p>A Mac signed in to iMessage, Claude Code installed and logged in, and an AI agent you already text on iMessage.</p>
+          </details>
+          <details>
+            <summary>Which agents work?</summary>
+            <p>Any AI agent that texts you on iMessage, like Instinct. Baton sends it a welcome message that teaches it what to say. Agents on WhatsApp or other apps don’t work yet.</p>
+          </details>
+          <details>
+            <summary>Does my Mac have to be on?</summary>
+            <p>Yes. Claude Code runs on your Mac, so it has to be on and awake. If Baton was off for a moment, requests less than 10 minutes old are picked up when it starts again.</p>
+          </details>
+          <details>
+            <summary>Can my agent do anything it wants?</summary>
+            <p>No. Risky steps wait for your OK, and only a text from your own phone counts. Texting <b>baton stop</b> stops everything. Baton isn’t a sandbox, though: Claude Code runs with the permissions you set up.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
     <section class="finale" aria-labelledby="fin-title">
       <div class="wrap">
         <div class="fin-card">
@@ -371,7 +406,7 @@
               <span class="count" data-stars hidden><svg><use href="#i-star"/></svg><span></span></span>
             </a>
           </div>
-          <p class="meta"><span data-latest>Latest release</span> · macOS · Apple silicon &amp; Intel</p>
+          <p class="meta"><span data-latest>No account needed</span> · macOS · Apple silicon &amp; Intel</p>
         </div>
       </div>
     </section>

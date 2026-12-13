@@ -1,5 +1,5 @@
 // Command baton-site serves Baton's landing page: the static files in this
-// folder (index.html, style.css, main.js, logo.svg and img/), embedded. It
+// folder (index.html, style.css, main.js, logo.svg, robots.txt and img/), embedded. It
 // follows CraftIt's contract: listen on 127.0.0.1:$PORT and answer /healthz.
 package main
 
@@ -13,7 +13,7 @@ import (
 
 // Only the page's own files: not main.go or go.mod.
 //
-//go:embed index.html style.css main.js logo.svg img
+//go:embed index.html style.css main.js logo.svg robots.txt img
 var files embed.FS
 
 func main() {

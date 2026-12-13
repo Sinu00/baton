@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- The share image, 1200 × 630. Render: Chrome headless, window 1200,630 (see README in art-src/og). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">
+<style>
+  /* Values copied from site/style.css: the desk wallpaper, .brand, h2, .sub. */
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body {
+    position: relative;
+    font-family: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    color: #120c08;
+    -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(42% 55% at 18% 22%, rgb(255 154 82 / .85) 0%, rgb(255 154 82 / 0) 70%),
+      radial-gradient(50% 60% at 86% 30%, rgb(198 184 255 / .9) 0%, rgb(198 184 255 / 0) 70%),
+      radial-gradient(60% 60% at 60% 95%, rgb(168 190 214 / .9) 0%, rgb(168 190 214 / 0) 70%),
+      radial-gradient(40% 50% at 30% 85%, rgb(255 205 170 / .9) 0%, rgb(255 205 170 / 0) 70%),
+      linear-gradient(160deg, #f7e3d6, #e4dcef 55%, #d8e0ea);
+  }
+  .brand { position: absolute; left: 72px; top: 64px; display: flex; align-items: center; gap: 14px; font-weight: 600; font-size: 34px; letter-spacing: -.04em; }
+  .brand img { width: 54px; height: 54px; }
+  .copy { position: absolute; left: 72px; top: 214px; width: 640px; }
+  h1 { margin: 0; font-size: 76px; line-height: 1; letter-spacing: -.05em; font-weight: 600; }
+  h1 span { color: #a2a7b0; }
+  p { margin: 28px 0 0; font-size: 28px; line-height: 1.4; color: #3a3d44; letter-spacing: -.01em; }
+  .mascot { position: absolute; right: 30px; top: 50%; height: 640px; translate: 0 -50%; filter: drop-shadow(0 30px 30px rgb(30 36 56 / .16)); }
+</style>
+</head>
+<body>
+  <div class="brand"><img src="../../site/logo.svg" alt=""><span>Baton</span></div>
+  <div class="copy">
+    <h1>Give your agent<br><span>your Claude Code.</span></h1>
+    <p>You text Instinct. Your Mac does the work.</p>
+  </div>
+  <img class="mascot" src="../../site/img/mascot-wave.webp" alt="">
+</body>
+</html>

@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Baton: let the AI agent you text use Claude Code on your Mac</title>
-  <meta name="description" content="Baton lets the AI agent you already text on iMessage use Claude Code on your Mac. Text a task, Claude Code builds it in the background, and the result lands back in the same chat. Risky actions wait for your OK.">
-  <meta property="og:title" content="Baton: your agent, with a Mac to work on">
-  <meta property="og:description" content="Text your AI agent a task. Baton passes it to Claude Code on your Mac, and the result comes back in the same chat.">
+  <title>Baton: let your AI agent use your Claude Code</title>
+  <meta name="description" content="You text your AI agent, like Instinct, on iMessage. With Baton, it can use Claude Code on your Mac to do the work, and texts you back when it’s done.">
+  <meta property="og:title" content="Baton: let your AI agent use your Claude Code">
+  <meta property="og:description" content="You text Instinct. Instinct uses Claude Code on your Mac. You get the result in the chat.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://baton.craftit.here/img/og.png">
   <meta property="og:image:width" content="1200">
@@ -65,19 +65,22 @@
         <div class="wordmark" aria-hidden="true">BATON</div>
 
         <div class="hero-copy" data-el="hero">
-          <p class="eyebrow"><span class="dot"></span>Mac · iMessage · Claude Code</p>
-          <h1>Text a task.<br><span>Get it built.</span></h1>
-          <p class="sub">Text the AI agent you already talk to on iMessage, like Instinct. Baton hands the job to Claude Code on your Mac, and the finished work lands back in the same chat.</p>
+          <p class="eyebrow"><span class="dot"></span>For any AI agent you text on iMessage</p>
+          <h1>Let Instinct use<br><span>your Claude Code.</span></h1>
+          <ol class="flow" aria-label="How it works">
+            <li><span class="fi you"><svg viewBox="0 0 24 24"><path d="M12 3.5c5 0 9 3.3 9 7.5s-4 7.5-9 7.5c-1 0-2-.1-2.9-.4L4.5 20l1.3-3.6C4.1 15 3 13.1 3 11c0-4.2 4-7.5 9-7.5z"/></svg></span>You text Instinct</li>
+            <li><span class="fi inst"><svg viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></svg></span>Instinct uses your Claude Code</li>
+            <li><span class="fi done"><svg viewBox="0 0 24 24"><path d="M5 12.5 9.5 17 19 7.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>The work gets done on your Mac</li>
+          </ol>
           <div class="actions">
             <a class="button dark" href="#start">
               <svg><use href="#i-term"/></svg>
               Install on Mac
             </a>
-            <a class="button light github" href="https://github.com/Sinu00/baton" aria-label="Star Baton on GitHub">
-              <span class="disc"><svg><use href="#i-gh"/></svg></span>
-              Star on GitHub
-              <span class="count" data-stars hidden><svg><use href="#i-star"/></svg><span></span></span>
-            </a>
+            <button type="button" class="button light ask" data-ask title="Copies a prompt to paste into Claude Code">
+              <span class="disc cc"><img src="img/claude.svg" alt="" width="16" height="16"></span>
+              <span class="ask-label">Ask Claude Code<span class="long"> to install</span></span>
+            </button>
           </div>
           <p class="meta"><span data-latest>Free and open source</span> · macOS · Apple silicon &amp; Intel</p>
         </div>
@@ -85,12 +88,12 @@
         <aside class="spec spec-a" data-el="spec" aria-hidden="true">
           <span class="k">Setup</span>
           <strong>1 line</strong>
-          <span class="v">Paste it into Terminal. About two minutes.</span>
+          <span class="v">to install.</span>
         </aside>
         <aside class="spec spec-b" data-el="spec" aria-hidden="true">
           <span class="k">Who gets in</span>
           <strong>1 chat</strong>
-          <span class="v">Your agent’s. Everyone else is ignored.</span>
+          <span class="v">Only your agent’s.</span>
         </aside>
 
         <svg class="wires" id="wires" aria-hidden="true"></svg>
@@ -191,8 +194,7 @@
                   </ol>
                 </div>
 
-                <div class="toast" id="toast"><span class="t-av"><svg viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></svg></span><span><b>Instinct</b> Your mom’s site is ready! Want online orders next?</span></div>
-
+                
                 <div class="dock"><i></i><i></i><i></i><i></i><i class="msg-ico"><svg viewBox="0 0 24 24"><path d="M12 3.5c5 0 9 3.3 9 7.5s-4 7.5-9 7.5c-1 0-2-.1-2.9-.4L4.5 20l1.3-3.6C4.1 15 3 13.1 3 11c0-4.2 4-7.5 9-7.5z"/></svg></i><i></i><i class="term-ico"><svg><use href="#i-term"/></svg></i><i></i></div>
 
                 <div class="ripple" id="ripple"></div>
@@ -201,6 +203,20 @@
             <span class="notch"></span>
           </div>
           <div class="base"><span></span></div>
+          <!-- Your phone: where you text Instinct. The Mac does the work. -->
+          <div class="phone" id="phone">
+            <div class="ph-screen">
+              <p class="ph-status"><b>9:41</b><span>●●● ▮</span></p>
+              <p class="ph-head"><i class="ph-av"><svg viewBox="0 0 24 24"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2z"/></svg></i><b>Instinct</b></p>
+              <div class="ph-thread">
+                <p class="pb me" data-ph="0">Build a website for my mom’s bakery 🍞</p>
+                <p class="pb them" data-ph="1">On it! Using Claude Code on your Mac.</p>
+                <p class="pb them work" data-ph="2">⏳ Building… creating the pages</p>
+                <p class="pb them" data-ph="3"><b>✅ Done!</b>Sweet Crumbs is ready. Works on phones too.</p>
+              </div>
+              <p class="ph-compose">iMessage</p>
+            </div>
+          </div>
         </div>
 
         <!-- Under the Mac on phones: the same log, readable. -->
@@ -215,10 +231,10 @@
         </div>
 
         <div class="captions" aria-live="polite">
-          <p class="cap" data-cap="0"><span class="n">01</span><span><b>Your agent can talk.</b> It plans, remembers and texts you all day. But it can’t build anything on your Mac.</span></p>
-          <p class="cap" data-cap="1"><span class="n">02</span><span><b>Baton passes the baton.</b> Every message your agent starts with <code>claudecode::</code> goes to Claude Code, the builder already on your Mac.</span></p>
-          <p class="cap" data-cap="2"><span class="n">03</span><span><b>Claude Code does the work.</b> In your folders, in the background, with a short update every minute or so. Risky steps wait for your OK.</span></p>
-          <p class="cap" data-cap="3"><span class="n">04</span><span><b>Then it passes it back.</b> The answer and the files land in the same chat. Your agent tells you it’s done.</span></p>
+          <p class="cap" data-cap="0"><span class="n">01</span><span><b>Instinct can talk.</b> But it can’t build on your Mac.</span></p>
+          <p class="cap" data-cap="1"><span class="n">02</span><span><b>Baton passes the baton.</b> From Instinct to Claude Code.</span></p>
+          <p class="cap" data-cap="2"><span class="n">03</span><span><b>You text Instinct from your phone.</b> Claude Code does the work on your Mac.</span></p>
+          <p class="cap" data-cap="3"><span class="n">04</span><span><b>Instinct texts you back.</b> With the finished work.</span></p>
         </div>
 
         <ol class="chapters" aria-hidden="true">
@@ -245,8 +261,7 @@
             <li>
               <span class="num">01</span>
               <div>
-                <h3>Paste one line into Terminal</h3>
-                <p>Baton installs itself, checks that Claude Code is there, and starts in the background.</p>
+                <h3>Paste this into Terminal</h3>
                 <div class="code">
                   <code>curl -fsSL https://raw.githubusercontent.com/Sinu00/baton/main/install.sh | bash</code>
                   <button type="button" class="copy" data-copy>Copy</button>
@@ -257,26 +272,26 @@
               <span class="num">02</span>
               <div>
                 <h3>Switch Baton on</h3>
-                <p>Your Mac opens <b>Privacy &amp; Security › Full Disk Access</b>. Turn Baton on so it can read your agent’s messages.</p>
-                <p class="note">Baton only acts on the one chat you pick. It runs on your Mac: no account, no server in between.</p>
+                <p>Your Mac opens <b>Full Disk Access</b>. Switch Baton on.</p>
+                <p class="note">Baton only reads your agent’s chat.</p>
               </div>
             </li>
             <li>
               <span class="num">03</span>
               <div>
                 <h3>Pick your agent</h3>
-                <p>Baton lists your recent iMessage chats. Choose your agent, and Baton sends it the welcome message that teaches it everything.</p>
+                <p>Choose its chat from the list. That’s it.</p>
               </div>
             </li>
           </ol>
         </div>
         <details class="unblock" id="ask-claude">
-          <summary>Rather have Claude Code set it up for you? Paste this prompt</summary>
+          <summary>Or let Claude Code set it up for you</summary>
           <div class="code">
             <code>Install Baton on this Mac. Run "curl -fsSL https://raw.githubusercontent.com/Sinu00/baton/main/install.sh | bash" with a 6 minute timeout and follow what it prints. Ask me which chat is my AI agent, and ask before texting anyone.</code>
             <button type="button" class="copy" data-copy>Copy</button>
           </div>
-          <p class="needs">You need a Mac signed in to iMessage, Claude Code installed and logged in, and a chat with your agent in Messages.</p>
+          <p class="needs">Paste this into Claude Code.</p>
         </details>
       </div>
     </section>
@@ -285,32 +300,32 @@
       <div class="wrap">
         <div class="head">
           <p class="kicker">Commands</p>
-          <h2 id="tools-title">Everything your agent<br><span>can say to Baton.</span></h2>
-          <p class="lede">You never type these: your agent does. Every message for Claude Code starts with <code>claudecode::</code>, and the welcome message teaches your agent all of it.</p>
+          <h2 id="tools-title">What your agent<br><span>can send.</span></h2>
+          <p class="lede">Your agent learns these. You don’t have to.</p>
         </div>
         <div class="tool-grid">
           <article class="tcard">
             <span class="ticon see"><svg viewBox="0 0 24 24"><path d="M4 5.5h16v10H9l-5 4z"/></svg></span>
             <h3>Ask</h3>
-            <p>Send a task to the current session, to one by name, or to a folder.</p>
+            <p>Give it a task.</p>
             <ul><li>&lt;task&gt;</li><li>@name &lt;task&gt;</li><li>@~/repo/app &lt;task&gt;</li><li>/new</li></ul>
           </article>
           <article class="tcard">
             <span class="ticon act"><svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg></span>
             <h3>Sessions</h3>
-            <p>One Claude Code conversation per folder, each with its own memory.</p>
+            <p>One per project.</p>
             <ul><li>/open</li><li>/create</li><li>/sessions</li><li>/use</li><li>/close</li><li>/kill</li></ul>
           </article>
           <article class="tcard">
             <span class="ticon apps"><svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span>
             <h3>Watch</h3>
-            <p>Every task gets a number. See what’s running, what’s waiting and the last steps.</p>
+            <p>See what’s running.</p>
             <ul><li>/status</li><li>/queue</li><li>/help</li></ul>
           </article>
           <article class="tcard">
             <span class="ticon opt"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></span>
             <h3>Stop</h3>
-            <p>Cancel one task, or stop a session and drop what’s queued.</p>
+            <p>Cancel anything.</p>
             <ul><li>/cancel #12</li><li>/stop</li></ul>
           </article>
         </div>
@@ -319,25 +334,24 @@
           <div class="r-card">
             <span class="r-k">Only your agent</span>
             <code>your agent’s chat → allowed</code>
-            <p>Baton listens to one chat. Anyone else who texts your Mac is ignored.</p>
+            <p>Every other chat is ignored.</p>
           </div>
           <div class="r-card">
             <span class="r-k">Risky steps wait</span>
             <code>approve 4821</code>
-            <p>Writing outside the folder asks once. Force-pushes, sudo and secrets always ask. Only you can approve, from your own phone.</p>
+            <p>Only you can approve, from your phone.</p>
           </div>
           <div class="r-card">
             <span class="r-k">One text stops it all</span>
             <code>baton stop</code>
-            <p>Every task stops until you text <b>baton start</b>.</p>
+            <p>Text <b>baton start</b> to resume.</p>
           </div>
         </div>
 
         <ul class="promises">
-          <li><b>No account.</b> No server in between.</li>
-          <li><b>Runs on your Mac,</b> with your Claude Code.</li>
-          <li><b>Answers come back</b> as texts and files.</li>
-          <li><b>Open source.</b> MIT licensed.</li>
+          <li><b>No account.</b></li>
+          <li><b>Runs on your Mac.</b></li>
+          <li><b>Open source.</b></li>
         </ul>
       </div>
     </section>
@@ -347,7 +361,7 @@
         <div class="head">
           <p class="kicker">Releases</p>
           <h2 id="rel-title">Fresh builds,<br><span>straight from GitHub.</span></h2>
-          <p class="lede">Each release ships one small binary for Apple silicon and one for Intel. The install line always fetches the latest.</p>
+          <p class="lede">The install line always gets the latest.</p>
         </div>
         <ol class="rel-list" id="relList">
           <li class="rel skeleton"><span></span></li>
@@ -359,7 +373,7 @@
     </section>
 
     <section class="faq" id="questions" aria-labelledby="faq-title">
-      <div class="wrap">
+      <div class="wrap faq-wrap">
         <div class="head">
           <p class="kicker">Questions</p>
           <h2 id="faq-title">Before you<br><span>install.</span></h2>
@@ -367,23 +381,23 @@
         <div class="faq-list">
           <details>
             <summary>Does it cost anything?</summary>
-            <p>Baton is free and open source. The work is done by your own Claude Code, so it uses the Claude plan you already have.</p>
+            <p>Baton is free. It uses your own Claude Code plan.</p>
           </details>
           <details>
             <summary>What do I need?</summary>
-            <p>A Mac signed in to iMessage, Claude Code installed and logged in, and an AI agent you already text on iMessage.</p>
+            <p>A Mac with iMessage, Claude Code, and an AI agent you text.</p>
           </details>
           <details>
             <summary>Which agents work?</summary>
-            <p>Any AI agent that texts you on iMessage, like Instinct. Baton sends it a welcome message that teaches it what to say. Agents on WhatsApp or other apps don’t work yet.</p>
+            <p>Any AI agent you text on iMessage, like Instinct.</p>
           </details>
           <details>
             <summary>Does my Mac have to be on?</summary>
-            <p>Yes. Claude Code runs on your Mac, so it has to be on and awake. If Baton was off for a moment, requests less than 10 minutes old are picked up when it starts again.</p>
+            <p>Yes. The work happens on your Mac.</p>
           </details>
           <details>
             <summary>Can my agent do anything it wants?</summary>
-            <p>No. Risky steps wait for your OK, and only a text from your own phone counts. Texting <b>baton stop</b> stops everything. Baton isn’t a sandbox, though: Claude Code runs with the permissions you set up.</p>
+            <p>No. Risky steps need your OK. Text <b>baton stop</b> to stop everything.</p>
           </details>
         </div>
       </div>
@@ -393,8 +407,8 @@
       <div class="wrap">
         <div class="fin-card">
           <img class="peek" src="img/mascot-peek.webp" width="840" height="544" alt="" loading="lazy">
-          <h2 id="fin-title">Give your agent<br><span>a Mac to work on.</span></h2>
-          <p class="sub">Free and open source. One line to install.</p>
+          <h2 id="fin-title">Give your agent<br><span>your Claude Code.</span></h2>
+          <p class="sub">Free. One line to install.</p>
           <div class="actions">
             <a class="button dark" href="#start">
               <svg><use href="#i-term"/></svg>
@@ -415,7 +429,7 @@
   <footer class="foot">
     <div class="wrap">
       <a class="brand" href="#top"><img src="logo.svg" alt="" width="26" height="26"><span>Baton</span></a>
-      <p>Baton guards against a confused agent and honest mistakes. It isn’t a sandbox: Claude Code runs with the permissions you set up.</p>
+      <p>Baton isn’t a sandbox: Claude Code runs with the permissions you give it.</p>
       <nav><a href="https://github.com/Sinu00/baton">GitHub</a><a href="https://github.com/Sinu00/baton/blob/main/LICENSE">MIT License</a><a href="https://github.com/Sinu00/baton/issues">Issues</a></nav>
     </div>
   </footer>

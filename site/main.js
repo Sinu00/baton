@@ -50,7 +50,8 @@ const typed = $("#typed");
 // On the Mac: the agent's claudecode:: message, Claude Code's prompt and
 // Send back button, and the ✅ DONE reply that lands in the chat.
 const doneMsg = $("#doneMsg");
-const toast = $("#toast");
+const phone = $("#phone");
+const phoneMsgs = $$("[data-ph]");
 const taskMsg = $("#taskMsg");
 const btnSend = $(".sheet-btns .primary");
 const field = $(".field .input");
@@ -110,6 +111,7 @@ function layout() {
   L.mac = {
     lw, lh,
     s0: mobile ? .9 : Math.min(W * .66, 1000) / lw,
+    s1: Math.min(W * .74 / lw, H * .7 / lh),
     smallY: mobile ? macY : H * .55,
     finalY: mobile ? macY : -bezel + lh / 2,
   };
@@ -221,12 +223,15 @@ function render(p, time) {
   const zoom = inOut(seg(p, .59, .69));
   const startY = H + M.lh * M.s0 * .5 + 60;
   const cy = lerp(lerp(startY, M.smallY, rise), M.finalY, zoom);
-  const ms = lerp(M.s0, 1, zoom);
-  mac.style.transform = `translate(${W / 2 - M.lw / 2}px, ${cy - M.lh / 2}px) scale(${ms})`;
+  // At the end it steps back into a laptop, so the section ends on the page, not on a cut.
+  const back2 = mobile ? 0 : inOut(seg(p, .92, 1));
+  const ms = lerp(lerp(M.s0, 1, zoom), M.s1, back2);
+  const fy = lerp(cy, H * .47, back2);
+  mac.style.transform = `translate(${W / 2 - M.lw / 2}px, ${fy - M.lh / 2}px) scale(${ms})`;
   mac.style.visibility = p > .45 ? "visible" : "hidden";
 
   // Captions and chapters.
-  const vis = [band(p, .1, .14, .28, .31), band(p, .32, .36, .46, .5), band(p, .62, .66, .8, .83), seg(p, .83, .87)];
+  const vis = [band(p, .1, .14, .28, .31), band(p, .32, .36, .46, .5), band(p, .6, .63, .78, .81), seg(p, .82, .86)];
   caps.forEach((c, i) => {
     c.style.opacity = vis[i];
     c.style.transform = `translateY(${(1 - vis[i]) * 16}px)`;
@@ -236,10 +241,10 @@ function render(p, time) {
   const chap = p < .31 ? 0 : p < .55 ? 1 : 2;
   chapLis.forEach((li, i) => li.classList.toggle("on", i === chap));
   // The bar stays away until the full-screen Mac has scrolled off.
-  bar.classList.toggle("away", !mobile && p > .6 && story.getBoundingClientRect().bottom > 140);
+  bar.classList.toggle("away", !mobile && p > .6 && p < .95);
 
   // On the Mac: the baton is picked up, handed to Claude Code, and passed back.
-  if (p > .55) act(seg(p, .68, .97));
+  if (p > .55) act(seg(p, .66, .9));
   if (mobile) {
     const ml = seg(p, .64, .69);
     mobileLog.style.opacity = ml;
@@ -260,7 +265,7 @@ function deskPoint(el, fx = .5, fy = .5) {
 const HAND = [.935, .7]; // the empty fist in mascot-tap.webp, as shares of the image
 const BATON = 30;        // the baton's length in CSS pixels, before scaling
 function moveBaton(p, pose) {
-  const q = seg(p, .68, .97);
+  const q = seg(p, .66, .9);
   const s = stage.getBoundingClientRect();
   const d = desk.getBoundingClientRect();
   const k = d.width / 1440;
@@ -323,9 +328,14 @@ function act(q) {
   const ev = seg(q, .78, .86);
   doneMsg.style.opacity = ev > 0 ? 1 : 0;
   doneMsg.style.transform = `scale(${lerp(.6, 1, back(ev))})`;
-  const ts = seg(q, .84, .9);
-  toast.style.opacity = ts;
-  toast.style.transform = `translateX(${(1 - out(ts)) * 30}px)`;
+  // The phone: you ask, Instinct answers, it shows progress, then the result.
+  const shows = [seg(q, 0, .05), seg(q, .08, .13), seg(q, .4, .45) * (1 - seg(q, .8, .84)), seg(q, .84, .9)];
+  phoneMsgs.forEach((m, i) => {
+    m.style.opacity = shows[i];
+    m.style.transform = `scale(${lerp(.7, 1, back(shows[i]))})`;
+    m.style.display = i === 2 && shows[i] === 0 && q > .8 ? "none" : "";
+  });
+  phone.classList.toggle("sent", q > .03 && q < .3);
 }
 
 /* ---------- Loop ---------- */
@@ -363,6 +373,21 @@ addEventListener("scroll", solid, { passive: true });
 solid();
 
 /* ---------- Copy button ---------- */
+
+// The hero's "Ask Claude Code" button copies the set-up prompt.
+$$("[data-ask]").forEach(button => button.addEventListener("click", async () => {
+  const label = button.querySelector(".ask-label");
+  const before = label.innerHTML;
+  try {
+    await navigator.clipboard.writeText($("#ask-claude code").textContent);
+    label.textContent = "Copied. Paste it in Claude Code";
+  } catch {
+    $("#ask-claude").open = true;
+    $("#ask-claude").scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  setTimeout(() => (label.innerHTML = before), 2200);
+}));
 
 $$("[data-copy]").forEach(button => button.addEventListener("click", async () => {
   const text = button.parentElement.querySelector("code").textContent;
@@ -442,7 +467,12 @@ function describe(release) {
 
 (async () => {
   const list = $("#relList");
-  if (!REPO_PUBLIC) return list.remove();
+  // Until the repo is public there's nothing to list: drop the section and its link.
+  if (!REPO_PUBLIC) {
+    list.closest("section").remove();
+    document.querySelector('.links a[href="#releases"]')?.remove();
+    return;
+  }
   try {
     const releases = (await github("/releases?per_page=6")).filter(r => !r.draft);
     if (!releases.length) throw new Error("none");

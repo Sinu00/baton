@@ -116,6 +116,21 @@ function layout() {
     finalY: mobile ? macY : -bezel + lh / 2,
   };
 
+  // The camera on desktop: three shots of the Mac, in its own (unscaled) pixels.
+  // f is the point to centre, k the zoom, s where on the stage it goes. The
+  // phone hangs below the lid, so the wide shot frames both.
+  L.cam = null;
+  if (!mobile) {
+    const ds = sw / 1440;
+    const phoneBottom = phone.offsetTop + phone.offsetHeight;
+    const win = { x: bezel + 685 * ds, y: bezel + 389 * ds, w: 770 * ds, h: 662 * ds };
+    L.cam = {
+      phone: { f: [phone.offsetLeft + phone.offsetWidth / 2, phone.offsetTop + phone.offsetHeight / 2], k: Math.min(1.5, H * .82 / phone.offsetHeight), s: [W * .5, H * .52] },
+      chat: { f: [win.x, win.y], k: Math.min(1.12, H * .88 / win.h, W * .86 / win.w), s: [W * .5, H * .53] },
+      wide: { f: [lw / 2, phoneBottom / 2], k: Math.min(1, W * .94 / lw, H * .9 / phoneBottom), s: [W * .5, H * .52] },
+    };
+  }
+
   // Robot keyframes: hero, the middle of the story, and beside the Mac.
   const base = mobile ? H * .27 : H * .56;
   robot.style.setProperty("--rh", `${base}px`);
@@ -225,13 +240,21 @@ function render(p, time) {
   const cy = lerp(lerp(startY, M.smallY, rise), M.finalY, zoom);
   // At the end it steps back into a laptop, so the section ends on the page, not on a cut.
   const back2 = mobile ? 0 : inOut(seg(p, .92, 1));
-  const ms = lerp(lerp(M.s0, 1, zoom), M.s1, back2);
-  const fy = lerp(cy, H * .47, back2);
-  mac.style.transform = `translate(${W / 2 - M.lw / 2}px, ${fy - M.lh / 2}px) scale(${ms})`;
+  let X = W / 2, Y = cy, S = lerp(M.s0, 1, zoom);
+  if (L.cam) {
+    // Once the Mac is in, the camera follows the story: phone, chat, wide, chat, phone.
+    const cw = inOut(seg(p, .63, .7));
+    if (cw > 0) {
+      const c = camera(seg(p, .66, .9));
+      X = lerp(X, c.x, cw); Y = lerp(Y, c.y, cw); S = lerp(S, c.k, cw);
+    }
+  }
+  X = lerp(X, W / 2, back2); Y = lerp(Y, H * .47, back2); S = lerp(S, M.s1, back2);
+  mac.style.transform = `translate(${X - M.lw / 2}px, ${Y - M.lh / 2}px) scale(${S})`;
   mac.style.visibility = p > .45 ? "visible" : "hidden";
 
   // Captions and chapters.
-  const vis = [band(p, .1, .14, .28, .31), band(p, .32, .36, .46, .5), band(p, .6, .63, .78, .81), seg(p, .82, .86)];
+  const vis = [band(p, .1, .14, .28, .31), band(p, .32, .36, .46, .5), band(p, .6, .63, .78, .81), seg(p, .82, .86) * (1 - seg(p, .92, .95))];
   caps.forEach((c, i) => {
     c.style.opacity = vis[i];
     c.style.transform = `translateY(${(1 - vis[i]) * 16}px)`;
@@ -250,6 +273,21 @@ function render(p, time) {
     mobileLog.style.opacity = ml;
     mobileLog.style.transform = `translateY(${(1 - ml) * 20}px)`;
   }
+}
+
+// Where the Mac's centre goes, and its scale, for a shot.
+function shotOf(s) {
+  const M = L.mac;
+  return { x: s.s[0] - (s.f[0] - M.lw / 2) * s.k, y: s.s[1] - (s.f[1] - M.lh / 2) * s.k, k: s.k };
+}
+const CAM = [[0, "phone"], [.15, "phone"], [.25, "chat"], [.36, "chat"], [.42, "wide"], [.6, "wide"], [.67, "chat"], [.8, "chat"], [.87, "phone"], [1, "phone"]];
+function camera(q) {
+  let i = 0;
+  while (i < CAM.length - 2 && q > CAM[i + 1][0]) i++;
+  const [qa, a] = CAM[i], [qb, b] = CAM[i + 1];
+  const A = shotOf(L.cam[a]), B = shotOf(L.cam[b]);
+  const t = inOut(seg(q, qa, qb));
+  return { x: lerp(A.x, B.x, t), y: lerp(A.y, B.y, t), k: lerp(A.k, B.k, t) };
 }
 
 function deskPoint(el, fx = .5, fy = .5) {

@@ -1,11 +1,9 @@
 "use strict";
 
 const REPO = "Sinu00/baton";
-// The repo is private for now, so GitHub answers 404 to visitors. While this is
-// false the page asks GitHub for nothing: no star counts, no release list, and so
-// no "couldn't reach GitHub" line. Set it to true when the repo goes public and
-// all of it comes back as it was.
-const REPO_PUBLIC = false;
+// Set to false if the repo ever goes private again: GitHub then answers 404 to
+// visitors, so the page asks it for nothing and drops the star count and releases.
+const REPO_PUBLIC = true;
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

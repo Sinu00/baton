@@ -440,7 +440,7 @@ h1 span { color: var(--coral); }
 .mb-ico { width: 17px; height: 17px; fill: currentColor; }
 .mb-ico.batt { width: 26px; height: 13px; }
 .mb-bot { position: relative; display: grid; place-items: center; width: 26px; height: 22px; border-radius: 6px; }
-.mb-bot svg { width: 12px; height: 18px; fill: #1b1c20; color: #1b1c20; }
+.mb-bot svg { width: 16px; height: 15px; fill: #1b1c20; color: #1b1c20; }
 .mb-bot i { position: absolute; right: 1px; bottom: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--green); border: 1.5px solid #f3e6e4; opacity: 0; transition: opacity .3s; }
 .desk.busy .mb-bot { background: rgb(255 255 255 / .6); }
 .desk.busy .mb-bot i { opacity: 1; }
@@ -573,7 +573,7 @@ h1 span { color: var(--coral); }
 .p-head b { display: block; font-size: 15px; }
 .p-head small { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #6b6b73; }
 .p-bot { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: #111; }
-.p-bot svg { width: 15px; height: 22px; fill: var(--coral); color: #f2f3f5; }
+.p-bot svg { width: 21px; height: 20px; fill: var(--coral); color: #f2f3f5; }
 .live { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
 .p-label { margin: 12px 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #8b8b92; }
 .p-agents { display: flex; flex-wrap: wrap; gap: 6px; }
